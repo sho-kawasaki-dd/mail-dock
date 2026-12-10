@@ -13,6 +13,7 @@ from types import TracebackType
 from typing import Any, cast
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, Signal, Slot
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog
 
 from mail_dock import config as config
@@ -31,6 +32,7 @@ from mail_dock.domain.errors import (
 )
 from mail_dock.domain.ports import BaseIntegrityStorage
 from mail_dock.domain.storage_state import StorageState, StorageStateMachine
+from mail_dock.infrastructure.app_paths import bundle_root
 from mail_dock.infrastructure.database.message_folder_migration import finalize_message_folders
 from mail_dock.infrastructure.database.migrator import current_version
 from mail_dock.infrastructure.storage.capabilities import (
@@ -933,7 +935,12 @@ def run_gui(settings: config.AppConfig, *, requested_root: Path | None = None) -
     """
 
     register_schemes()
-    app = QApplication.instance() or QApplication(sys.argv)
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv)
+    if not isinstance(app, QApplication):
+        raise RuntimeError("run_gui requires a QApplication instance")
+    app.setWindowIcon(QIcon(str(bundle_root() / "mail-dock.ico")))
     previous_excepthook = sys.excepthook
     sys.excepthook = _log_uncaught_exception
     session: StorageSession | None = None

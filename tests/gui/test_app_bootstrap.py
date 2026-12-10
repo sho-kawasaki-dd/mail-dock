@@ -5,6 +5,7 @@ from typing import Any, ClassVar, cast
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QDialog
 
 from mail_dock import config
@@ -22,6 +23,7 @@ class _FakeApplication:
     def __init__(self, exit_code: int = 0) -> None:
         self.exit_code = exit_code
         self.quit_calls = 0
+        self.window_icon: QIcon | None = None
 
     @staticmethod
     def instance() -> _FakeApplication:
@@ -32,6 +34,9 @@ class _FakeApplication:
 
     def quit(self) -> None:
         self.quit_calls += 1
+
+    def setWindowIcon(self, icon: QIcon) -> None:  # noqa: N802
+        self.window_icon = icon
 
 
 class _FakeSession:
@@ -249,8 +254,10 @@ def _start_fake_session(
 
 
 def test_run_gui_starts_session_only_after_root_confirmation(
+    qapp: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    del qapp
     _FakeSession.instances.clear()
     _FakeContext.instances.clear()
     _FakeWizard.events.clear()
@@ -284,6 +291,8 @@ def test_run_gui_starts_session_only_after_root_confirmation(
 
     result = app.run_gui(config.AppConfig())
     assert result == 0, errors
+    assert _APPLICATION.window_icon is not None
+    assert not _APPLICATION.window_icon.isNull()
     assert _FakeWizard.events == ["wizard", "confirm"]
     assert len(_FakeSession.instances) == 1
     assert _FakeSession.instances[0].enter_calls == 1
@@ -418,8 +427,10 @@ def test_bootstrap_wizard_is_excluded_from_quit_on_last_window_closed(
 
 
 def test_run_gui_cancelled_wizard_does_not_create_session(
+    qapp: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    del qapp
     _FakeSession.instances.clear()
     _FakeWizard.events.clear()
     _FakeWizard.accepted = False
@@ -440,8 +451,10 @@ def test_run_gui_cancelled_wizard_does_not_create_session(
 
 
 def test_run_gui_releases_a_partially_started_session_once(
+    qapp: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    del qapp
     _FakeSession.instances.clear()
     _FakeSession.fail_enter = True
     _FakeWizard.events.clear()
@@ -491,8 +504,10 @@ def test_run_gui_releases_a_partially_started_session_once(
 
 
 def test_run_gui_acknowledges_unsupported_existing_root_once_and_recreates_session(
+    qapp: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    del qapp
     _FakeSession.instances.clear()
     _FakeSession.unsupported_remaining = 1
     reloaded_settings = config.AppConfig(sync_on_startup=False)
@@ -535,8 +550,10 @@ def test_run_gui_acknowledges_unsupported_existing_root_once_and_recreates_sessi
 
 
 def test_run_gui_rejects_unsupported_existing_root_with_exit_code_three(
+    qapp: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    del qapp
     _FakeSession.instances.clear()
     _FakeSession.unsupported_remaining = 1
 

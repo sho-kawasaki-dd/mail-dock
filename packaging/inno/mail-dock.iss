@@ -8,6 +8,7 @@ AppName=mail-dock
 AppVersion={#AppVersion}
 AppPublisher=mail-dock contributors
 AppPublisherURL=https://github.com/sho-kawasaki-dd/mail-dock
+SetupIconFile=..\..\mail-dock.ico
 DefaultDirName={autopf}\mail-dock
 DefaultGroupName=mail-dock
 DisableProgramGroupPage=yes

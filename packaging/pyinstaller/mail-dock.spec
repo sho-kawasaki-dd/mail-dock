@@ -79,6 +79,7 @@ for filename in (
         datas.append((str(path), "vendor/readpst"))
 for filename in ("README.md", "LICENSE", "THIRD-PARTY-LICENSES.md"):
     datas.append((str(ROOT / filename), "."))
+datas.append((str(ROOT / "mail-dock.ico"), "."))
 datas += copy_metadata("keyring")
 licenses_root = ROOT / "build" / "licenses"
 if licenses_root.is_dir():
@@ -120,7 +121,7 @@ exe = EXE(
     disable_windowed_traceback=False,
     version=version_resource,
     manifest=str(ROOT / "packaging" / "pyinstaller" / "mail-dock.manifest"),
-    icon=None,
+    icon=str(ROOT / "mail-dock.ico"),
 )
 COLLECT(
     exe,
