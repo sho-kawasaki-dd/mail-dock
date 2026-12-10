@@ -397,6 +397,21 @@ def test_storage_session_marks_shutdown_unclean_until_normal_exit(
         ).fetchone() == ("0",)
 
 
+def test_storage_session_can_exit_after_detach_checkpoint(
+    tmp_storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main, "check_free_space", lambda path: None)
+
+    session = StorageSession(config.AppConfig(), tmp_storage_root)
+    session.__enter__()
+    session.checkpoint_for_detach()
+    session.__exit__(None, None, None)
+
+    with StorageSession(config.AppConfig(), tmp_storage_root) as reopened:
+        assert reopened.previous_clean_shutdown is True
+
+
 def test_storage_session_retains_unclean_shutdown_after_exception(
     tmp_storage_root: Path,
     monkeypatch: pytest.MonkeyPatch,

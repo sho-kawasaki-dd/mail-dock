@@ -510,14 +510,16 @@ class StorageSession:
 
     def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
         del exc_value, traceback
+        if self._closed:
+            return
         try:
             if exc_type is None:
                 self._save_settings()
-                if not self.readonly:
+                if not self.readonly and not self._clean_shutdown_written:
                     connection = self.connection_manager.get_connection()
                     self._backup_if_due(connection, force=True)
-                    if not self._clean_shutdown_written:
-                        self._write_clean_shutdown(connection, True)
+                    self._write_clean_shutdown(connection, True)
+                    self._clean_shutdown_written = True
         finally:
             self._cleanup()
 
@@ -611,6 +613,7 @@ class StorageSession:
         manager = self.connection_manager
         connection = manager.get_connection()
         try:
+            self._backup_if_due(connection, force=True)
             checkpoint_truncate(connection)
             self._write_clean_shutdown(connection, True)
             self._clean_shutdown_written = True
