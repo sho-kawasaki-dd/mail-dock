@@ -951,6 +951,7 @@ def run_stage_b(
     staging_root: os.PathLike[str],
     batch_size: int = 100,
     cancel: CancelToken | None = None,
+    on_progress: Callable[[int], None] | None = None,
     storage_state: StorageWriteGate | None = None,
     pst_storage: BasePstImportStorage,
 ) -> StageBResult:
@@ -959,6 +960,7 @@ def run_stage_b(
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
     token = cancel or CancelToken()
+    progress = on_progress or (lambda _count: None)
     root = pst_storage.normalize_path(staging_root)
     marker = read_stage_a_marker(pst_storage.marker_path(root), pst_storage)
     if marker["import_uuid"] != import_uuid:
@@ -968,6 +970,7 @@ def run_stage_b(
     parse_failed_events = _event_by_item(manifest.read_events(), "item_parse_failed")
     oversize_events = _event_by_item(manifest.read_events(), "item_oversize")
     processed_count = 0
+    progress(processed_count)
 
     _ensure_write_allowed(storage_state)
     repository.update_import_status(import_id, "ingesting", staging_path=str(root))
@@ -1113,6 +1116,7 @@ def run_stage_b(
                 repository.rollback_batch()
                 raise
             processed_count += len(batch)
+            progress(processed_count)
 
         all_items = list(repository.list_items(import_id))
         ingested_count = sum(

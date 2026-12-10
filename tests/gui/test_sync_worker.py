@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from typing import Any, cast
@@ -7,10 +8,11 @@ from typing import Any, cast
 import pytest
 from PySide6.QtCore import Qt
 
-from mail_dock.domain.errors import OperationCancelledError
+from mail_dock.domain.errors import InsufficientSpaceError, OperationCancelledError
 from mail_dock.domain.fetcher import BaseMailFetcher
 from mail_dock.domain.ports import BaseEmlStorage, BaseManifestWriter
 from mail_dock.domain.repository import BaseMessageRepository
+from mail_dock.infrastructure.storage.pst_import_storage import PstImportStorage
 from mail_dock.presentation.threads import sync_worker as sync_worker_module
 from mail_dock.presentation.threads.sync_worker import SyncWorker
 from mail_dock.usecases.delete_remote import DeleteDryRunResult, DeleteResult, DeleteScope
@@ -101,6 +103,52 @@ def test_running_sync_observes_direct_token_cancellation(qtbot: Any) -> None:
         assert results == [SyncResult(0, 0, 0, 0, True)]
     finally:
         worker.stop()
+
+
+def test_pst_import_rechecks_capacity_before_conversion(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "archive.pst"
+    source.write_bytes(b"pst-content")
+    capacity_calls: list[tuple[Path, int]] = []
+
+    def reject_capacity(
+        storage_root: Any,
+        source_size_bytes: int,
+        **kwargs: object,
+    ) -> object:
+        assert callable(kwargs["check_free_space"])
+        assert callable(kwargs["free_space"])
+        capacity_calls.append((Path(storage_root), source_size_bytes))
+        raise InsufficientSpaceError("not enough space")
+
+    monkeypatch.setattr(sync_worker_module, "check_import_capacity", reject_capacity)
+    worker = SyncWorker(
+        cast(BaseMessageRepository, _Repository()),
+        lambda _account: cast(BaseMailFetcher, _Fetcher()),
+        lambda: cast(Any, SimpleNamespace(root=tmp_path)),
+        cast(Any, lambda _account_id: object()),
+        pst_import_repository=cast(Any, lambda: object()),
+        pst_import_storage=PstImportStorage,
+        pst_importer=lambda: object(),
+        pst_manifest_factory=cast(Any, lambda _import_uuid: object()),
+    )
+    errors: list[Any] = []
+    worker.error_reported.connect(errors.append)
+    worker.start()
+    try:
+        worker.import_pst(
+            source,
+            display_name="Archive",
+            charset="cp932",
+            include_deleted=False,
+        )
+        qtbot.waitUntil(lambda: bool(errors), timeout=3000)
+    finally:
+        worker.stop()
+
+    assert capacity_calls == [(tmp_path, len(b"pst-content"))]
+    assert errors[0].operation == "pst_import"
 
 
 def test_sync_all_accounts_skips_pst_archives(qtbot: Any) -> None:

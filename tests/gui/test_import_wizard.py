@@ -5,9 +5,11 @@ from typing import Any, cast
 
 import pytest
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QFileDialog
 
 from mail_dock.domain.fetcher import CancelToken
 from mail_dock.domain.importer import ArchiveFolder, ArchiveInfo
+from mail_dock.presentation import strings
 from mail_dock.presentation.threads.sync_worker import PstImportProgress, PstImportResult
 from mail_dock.presentation.views.import_wizard import ImportWizard
 
@@ -73,6 +75,28 @@ def test_probe_runs_before_progress_and_cancel_stops_import(qtbot: Any, tmp_path
     assert wizard._import_token is None
 
 
+def test_browse_starts_probe_automatically(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "archive.pst"
+    source.write_bytes(b"pst")
+    sync_worker = _SyncWorker()
+    wizard = ImportWizard(cast(Any, _Context()), cast(Any, sync_worker))
+    qtbot.addWidget(wizard)
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *_args, **_kwargs: (str(source), "Outlook PST (*.pst)"),
+    )
+
+    wizard._browse()
+
+    qtbot.waitUntil(lambda: wizard._info is not None, timeout=3000)
+    assert wizard._source_edit.text() == str(source)
+    assert wizard._source_page.isComplete()
+    assert not wizard._source_edit.isReadOnly()
+
+
 def test_wizard_pages_show_import_progress_and_summary(qtbot: Any, tmp_path: Path) -> None:
     source = tmp_path / "archive.pst"
     source.write_bytes(b"pst")
@@ -94,11 +118,12 @@ def test_wizard_pages_show_import_progress_and_summary(qtbot: Any, tmp_path: Pat
     assert len(sync_worker.calls) == 1
 
     sync_worker.progress.emit(PstImportProgress("stage_a", 2, 4))
-    assert "stage_a" in wizard._progress_label.text()
+    assert strings.PST_WIZARD_STAGE_A in wizard._progress_label.text()
     assert "2" in wizard._progress_label.text()
+    assert "2 / 4" in wizard._progress_label.text()
 
     sync_worker.progress.emit(PstImportProgress("stage_b", 4, 4))
-    assert "stage_b" in wizard._progress_label.text()
+    assert strings.PST_WIZARD_STAGE_B in wizard._progress_label.text()
     sync_worker.pst_import_result.emit(PstImportResult("completed", 1, 4, 0, 0))
     assert wizard.currentId() == 3
     assert "4" in wizard._summary_label.text()

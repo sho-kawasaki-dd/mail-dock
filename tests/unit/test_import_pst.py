@@ -430,6 +430,7 @@ def test_run_stage_b_saves_messages_in_batches_and_removes_staging(tmp_path: Pat
             pst_storage=PST_STORAGE,
         )
 
+    progress: list[int] = []
     with PstManifestWriter(tmp_path, import_uuid) as manifest:
         result = run_stage_b(
             repository,
@@ -440,10 +441,12 @@ def test_run_stage_b_saves_messages_in_batches_and_removes_staging(tmp_path: Pat
             account_id="pst-account",
             staging_root=stage_a.staging_root,
             batch_size=1,
+            on_progress=progress.append,
             pst_storage=PST_STORAGE,
         )
 
     assert result.status == "completed"
+    assert progress == [0, 1]
     assert result.ingested_count == 1
     assert not Path(stage_a.staging_root).exists()
     item = repository.items[(import_id, "Store/Inbox/1.eml")]

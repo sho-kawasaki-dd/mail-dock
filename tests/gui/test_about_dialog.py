@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from mail_dock import __version__
 from mail_dock.infrastructure.diagnostics import DiagnosticCheck, DiagnosticsReport
 from mail_dock.presentation.views.dialogs import about_dialog
 
@@ -18,7 +19,7 @@ def test_about_dialog_displays_version_and_runs_diagnostics(qtbot: Any, monkeypa
         about_dialog,
         "run_self_check",
         lambda extra_checks=(): DiagnosticsReport(
-            "0.1.0", (DiagnosticCheck("version", True, "0.1.0"), *extra_checks)
+            __version__, (DiagnosticCheck("version", True, __version__), *extra_checks)
         ),
     )
     monkeypatch.setattr(
@@ -28,7 +29,7 @@ def test_about_dialog_displays_version_and_runs_diagnostics(qtbot: Any, monkeypa
     )
 
     assert dialog.windowTitle() == "バージョン情報"
-    assert "0.1.0" in dialog.version_label.text()
+    assert __version__ in dialog.version_label.text()
     dialog.diagnostics_button.click()
 
     result = json.loads(dialog.results.toPlainText())

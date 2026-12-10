@@ -25,6 +25,7 @@ from .headers import (
 from .html_to_text import html_to_text
 
 _WHITESPACE_RE = re.compile(r"\s+")
+_RECOVERABLE_MULTIPART_DEFECTS = frozenset({"NoBoundaryInMultipartDefect"})
 
 
 def _header_value(message: Message, name: str) -> str:
@@ -131,8 +132,19 @@ def _extract_content(message: Message) -> tuple[str, tuple[ParsedAttachment, ...
     return body_text, tuple(attachments)
 
 
-def _format_parse_error(defect_names: list[str], error: Exception | None) -> str | None:
-    details = list(dict.fromkeys(defect_names))
+def _format_parse_error(
+    defect_names: list[str],
+    error: Exception | None,
+    *,
+    recovered_body: bool,
+) -> str | None:
+    details = list(
+        dict.fromkeys(
+            defect_name
+            for defect_name in defect_names
+            if not (recovered_body and defect_name in _RECOVERABLE_MULTIPART_DEFECTS)
+        )
+    )
     if error is not None:
         details.append(type(error).__name__)
     return "; ".join(details) or None
@@ -184,7 +196,11 @@ def parse_eml(raw: bytes, internal_date: datetime | None) -> ParsedMessage:
         body_text=body_text,
         attachments=attachments,
         has_attachment=any(not attachment.is_inline for attachment in attachments),
-        parse_error=_format_parse_error(defect_names, parse_exception),
+        parse_error=_format_parse_error(
+            defect_names,
+            parse_exception,
+            recovered_body=bool(body_text),
+        ),
     )
 
 

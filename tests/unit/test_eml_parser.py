@@ -62,6 +62,31 @@ def test_attachment_only_message_has_no_body() -> None:
     assert parsed.attachments[0].filename == "report.txt"
 
 
+def test_boundaryless_signed_part_is_recoverable_with_body() -> None:
+    raw = (
+        b"MIME-Version: 1.0\r\n"
+        b"Content-Type: multipart/mixed; boundary=outer\r\n"
+        b"\r\n"
+        b"--outer\r\n"
+        b"Content-Type: text/plain; charset=utf-8\r\n"
+        b"\r\n"
+        b"body\r\n"
+        b"--outer\r\n"
+        b"Content-Type: multipart/signed\r\n"
+        b"Content-Transfer-Encoding: base64\r\n"
+        b"Content-Disposition: attachment; filename=signature.p7s\r\n"
+        b"\r\n"
+        b"c2lnbmF0dXJl\r\n"
+        b"--outer--\r\n"
+    )
+
+    parsed = parse_eml(raw, INTERNAL_DATE)
+
+    assert parsed.parse_error is None
+    assert parsed.body_text == "body"
+    assert [attachment.filename for attachment in parsed.attachments] == ["signature.p7s"]
+
+
 def test_headers_and_derived_keys_are_populated() -> None:
     parsed = _parse_fixture("19_message_id_missing.eml")
 

@@ -75,11 +75,11 @@ class ImportWizard(QWizard):
         self._source_page.setTitle(strings.PST_WIZARD_SOURCE_TITLE)
         layout = QFormLayout(self._source_page)
         self._source_edit.textChanged.connect(self._source_changed)
-        browse = QPushButton(strings.PST_WIZARD_BROWSE, self._source_page)
-        browse.clicked.connect(self._browse)
+        self._browse_button = QPushButton(strings.PST_WIZARD_BROWSE, self._source_page)
+        self._browse_button.clicked.connect(self._browse)
         row = QVBoxLayout()
         row.addWidget(self._source_edit)
-        row.addWidget(browse)
+        row.addWidget(self._browse_button)
         layout.addRow(strings.PST_WIZARD_SOURCE_LABEL, row)
         self._probe_button = QPushButton(strings.PST_WIZARD_PROBE, self._source_page)
         self._probe_button.clicked.connect(self._probe)
@@ -125,6 +125,7 @@ class ImportWizard(QWizard):
         )
         if selected:
             self._source_edit.setText(selected)
+            self._probe()
 
     def _source_changed(self, value: str) -> None:
         self._info = None
@@ -133,6 +134,8 @@ class ImportWizard(QWizard):
         self._source_page.completeChanged.emit()
 
     def _probe(self) -> None:
+        if self._probe_worker is not None or self._info is not None:
+            return
         source = Path(self._source_edit.text().strip())
         if not source.is_file():
             self._probe_status.setText("PSTファイルを選択してください。")
@@ -142,6 +145,8 @@ class ImportWizard(QWizard):
             self._probe_status.setText("PST変換機能が利用できません。")
             return
         self._probe_button.setEnabled(False)
+        self._source_edit.setReadOnly(True)
+        self._browse_button.setEnabled(False)
         self._probe_status.setText(strings.PST_WIZARD_PROBE_RUNNING)
         self._probe_worker = Worker()
         self._probe_worker.result.connect(self._probe_finished)
@@ -175,6 +180,8 @@ class ImportWizard(QWizard):
             self._probe_worker.stop()
             self._probe_worker = None
         self._probe_token = None
+        self._source_edit.setReadOnly(False)
+        self._browse_button.setEnabled(True)
 
     def initializePage(self, page_id: int) -> None:  # noqa: N802
         super().initializePage(page_id)
@@ -191,7 +198,7 @@ class ImportWizard(QWizard):
                 self.next()
                 return
         self._import_started = True
-        self._progress_label.setText(strings.PST_WIZARD_PROBE_RUNNING)
+        self._progress_label.setText(strings.PST_WIZARD_PREPARING)
         self._import_token = self._sync_worker.import_pst(
             source,
             display_name=self._display_name.text().strip() or source.stem,
@@ -239,9 +246,25 @@ class ImportWizard(QWizard):
 
     def _show_progress(self, value: object) -> None:
         if isinstance(value, PstImportProgress):
-            self._progress_label.setText(
-                strings.PST_WIZARD_PROGRESS.format(stage=value.stage, count=value.processed_count)
+            stage = (
+                strings.PST_WIZARD_STAGE_A
+                if value.stage == "stage_a"
+                else strings.PST_WIZARD_STAGE_B
+                if value.stage == "stage_b"
+                else value.stage
             )
+            if value.total_count is None:
+                self._progress_label.setText(
+                    strings.PST_WIZARD_PROGRESS.format(stage=stage, count=value.processed_count)
+                )
+            else:
+                self._progress_label.setText(
+                    strings.PST_WIZARD_PROGRESS_TOTAL.format(
+                        stage=stage,
+                        count=value.processed_count,
+                        total=value.total_count,
+                    )
+                )
 
     def _show_result(self, value: object) -> None:
         if not isinstance(value, PstImportResult):

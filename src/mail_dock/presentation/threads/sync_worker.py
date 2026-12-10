@@ -36,6 +36,12 @@ from mail_dock.domain.repository import (
     MessageRecord,
 )
 from mail_dock.infrastructure.parsing.eml_parser import EmlParser
+from mail_dock.infrastructure.storage.storage_root import (
+    check_free_space as validate_storage_free_space,
+)
+from mail_dock.infrastructure.storage.storage_root import (
+    free_space as storage_free_space,
+)
 from mail_dock.presentation.errors import user_message
 from mail_dock.presentation.threads.worker import OperationGate, Worker, _Task, operation_gate
 from mail_dock.usecases.account_guards import is_pst_account
@@ -476,14 +482,14 @@ class SyncWorker(Worker):
             pst_storage = self._pst_import_storage_factory()
             importer = self._pst_importer_factory()
             source_snapshot = snapshot_source_file(source, pst_storage=pst_storage, cancel=token)
-            if free_space is not None and check_free_space is not None:
-                check_import_capacity(
-                    cast(Any, self._storage_factory()).root,
-                    source_snapshot.size_bytes,
-                    retained_bytes=retained_bytes,
-                    check_free_space=check_free_space,
-                    free_space=free_space,
-                )
+            storage_root = cast(Any, self._storage_factory()).root
+            check_import_capacity(
+                storage_root,
+                source_snapshot.size_bytes,
+                retained_bytes=retained_bytes,
+                check_free_space=check_free_space or validate_storage_free_space,
+                free_space=free_space or storage_free_space,
+            )
             resolution = resolve_import_job(
                 repository,
                 source_snapshot.source_sha256,
@@ -584,7 +590,7 @@ class SyncWorker(Worker):
                         import_uuid=import_uuid,
                         account_id=account_id,
                         source=source,
-                        storage_root=cast(Any, self._storage_factory()).root,
+                        storage_root=storage_root,
                         source_snapshot=source_snapshot,
                         readpst_version=readpst_version,
                         options=options,
@@ -594,6 +600,7 @@ class SyncWorker(Worker):
                         ),
                         pst_storage=pst_storage,
                     )
+                stage_b_total = len(list(repository.list_items(import_id)))
                 stage_b: StageBResult = run_stage_b(
                     repository,
                     pst_manifest,
@@ -601,10 +608,11 @@ class SyncWorker(Worker):
                     import_id=import_id,
                     import_uuid=import_uuid,
                     account_id=account_id,
-                    staging_root=pst_storage.staging_root(
-                        cast(Any, self._storage_factory()).root, import_uuid
-                    ),
+                    staging_root=pst_storage.staging_root(storage_root, import_uuid),
                     cancel=token,
+                    on_progress=lambda count: self.progress.emit(
+                        PstImportProgress("stage_b", count, stage_b_total)
+                    ),
                     storage_state=None,
                     pst_storage=pst_storage,
                 )

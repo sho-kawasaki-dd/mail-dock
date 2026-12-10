@@ -12,9 +12,12 @@ from types import MappingProxyType
 from typing import Final, cast
 
 from mail_dock.domain.errors import (
+    ArchiveImportError,
     AuthenticationError,
     ConfigError,
     ConfigVersionTooNewError,
+    ConverterFailed,
+    ConverterNotFound,
     CredentialStoreError,
     DatabaseError,
     FetchError,
@@ -27,6 +30,7 @@ from mail_dock.domain.errors import (
     PermanentError,
     SchemaVersionTooNewError,
     SearchQueryError,
+    SourceChangedError,
     StorageDetachedError,
     StorageError,
     StorageForeignRootError,
@@ -34,6 +38,7 @@ from mail_dock.domain.errors import (
     StorageRootMissingError,
     TransientError,
     UidValidityChanged,
+    UnreadableArchive,
 )
 from mail_dock.presentation import strings
 
@@ -107,6 +112,13 @@ ERROR_PRESENTATIONS: Final = MappingProxyType(
             recovery_action=strings.RECOVERY_CHECK_CREDENTIAL_STORE,
             show_log_folder=True,
         ),
+        ArchiveImportError: _presentation(strings.ERROR_PST_CONVERTER_FAILED, show_log_folder=True),
+        ConverterNotFound: _presentation(
+            strings.ERROR_PST_CONVERTER_NOT_FOUND, show_log_folder=True
+        ),
+        ConverterFailed: _presentation(strings.ERROR_PST_CONVERTER_FAILED, show_log_folder=True),
+        UnreadableArchive: _presentation(strings.ERROR_PST_UNREADABLE, show_log_folder=True),
+        SourceChangedError: _presentation(strings.ERROR_PST_SOURCE_CHANGED),
         OperationCancelledError: _presentation(strings.ERROR_CANCELLED),
     }
 )

@@ -5,10 +5,13 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from threading import Thread
+from time import sleep
 
-from mail_dock.domain.errors import ConverterNotFound
+from mail_dock.domain.errors import ConverterNotFound, OperationCancelledError
 from mail_dock.domain.fetcher import CancelToken
 from mail_dock.domain.importer import (
+    ArchiveFolder,
     ArchiveInfo,
     BaseArchiveImporter,
     ExtractResult,
@@ -21,6 +24,39 @@ from mail_dock.infrastructure.importers.lspst_parser import (
 from mail_dock.infrastructure.importers.readpst_locator import ReadPstLocator
 from mail_dock.infrastructure.importers.readpst_runner import ReadPstRunner
 from mail_dock.infrastructure.storage.pst_import_storage import PstImportStorage
+
+_PROBE_POLL_INTERVAL_SECONDS = 0.1
+
+
+def _stop_process(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            process.kill()
+            process.wait()
+        except OSError:
+            pass
+
+
+def _drain_probe_output(stream: object, folders: list[ArchiveFolder]) -> None:
+    read_line = getattr(stream, "readline", None)
+    if not callable(read_line):
+        return
+    while True:
+        line = read_line()
+        if not line:
+            return
+        if isinstance(line, str):
+            encoded = line.encode("utf-8", errors="replace")
+        elif isinstance(line, bytes):
+            encoded = line
+        else:
+            continue
+        folders.extend(parse_lspst_output(encoded))
 
 
 class ReadPstImporter(BaseArchiveImporter):
@@ -45,21 +81,38 @@ class ReadPstImporter(BaseArchiveImporter):
         source = source.expanduser().resolve()
         cancel.raise_if_cancelled()
         snapshot = self._storage.snapshot_source_file(source, cancel=cancel)
-        folders = []
+        folders: list[ArchiveFolder] = []
         try:
             lspst = self._locator.resolve_lspst()
-            result = subprocess.run(
+            process = subprocess.Popen(
                 [str(lspst), str(source)],
                 cwd=lspst.parent,
                 stdin=subprocess.DEVNULL,
-                capture_output=True,
-                check=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 shell=False,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                text=False,
             )
-            cancel.raise_if_cancelled()
-            folders = parse_lspst_output(result.stdout)
+            readers: list[Thread] = []
+            if process.stdout is not None:
+                reader = Thread(
+                    target=_drain_probe_output,
+                    args=(process.stdout, folders),
+                    daemon=True,
+                )
+                reader.start()
+                readers.append(reader)
+            try:
+                while process.poll() is None:
+                    cancel.raise_if_cancelled()
+                    sleep(_PROBE_POLL_INTERVAL_SECONDS)
+            except OperationCancelledError:
+                _stop_process(process)
+                for reader in readers:
+                    reader.join()
+                raise
+            for reader in readers:
+                reader.join()
         except (ConverterNotFound, OSError, subprocess.SubprocessError):
             folders = []
         on_progress(len(folders))

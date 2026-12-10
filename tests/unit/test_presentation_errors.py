@@ -3,9 +3,12 @@ from __future__ import annotations
 import pytest
 
 from mail_dock.domain.errors import (
+    ArchiveImportError,
     AuthenticationError,
     ConfigError,
     ConfigVersionTooNewError,
+    ConverterFailed,
+    ConverterNotFound,
     CredentialStoreError,
     DatabaseError,
     FetchError,
@@ -18,6 +21,7 @@ from mail_dock.domain.errors import (
     PermanentError,
     SchemaVersionTooNewError,
     SearchQueryError,
+    SourceChangedError,
     StorageDetachedError,
     StorageError,
     StorageForeignRootError,
@@ -25,6 +29,7 @@ from mail_dock.domain.errors import (
     StorageRootMissingError,
     TransientError,
     UidValidityChanged,
+    UnreadableArchive,
 )
 from mail_dock.presentation import strings
 from mail_dock.presentation.errors import ERROR_PRESENTATIONS, present_error
@@ -51,6 +56,11 @@ ERROR_TYPES = (
     OversizeError,
     ManifestCorruptError,
     CredentialStoreError,
+    ArchiveImportError,
+    ConverterNotFound,
+    ConverterFailed,
+    UnreadableArchive,
+    SourceChangedError,
     OperationCancelledError,
 )
 
