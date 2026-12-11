@@ -409,7 +409,7 @@ def read_events(path: Path) -> Iterator[Mapping[str, JSONValue]]:
     def iterator() -> Iterator[Mapping[str, JSONValue]]:
         offset = 0
         truncate_at: int | None = None
-        events: list[Mapping[str, JSONValue]] = []
+        transitions = _TransitionIndex()
         with storage_io(), path.open("rb") as manifest_file:
             line = manifest_file.readline()
             while line:
@@ -422,7 +422,7 @@ def read_events(path: Path) -> Iterator[Mapping[str, JSONValue]]:
                     truncate_at = offset
                     break
                 try:
-                    _validate_transition(event, events)
+                    transitions.validate(event)
                 except (TypeError, ValueError) as error:
                     if next_line:
                         raise ManifestCorruptError(
@@ -430,7 +430,7 @@ def read_events(path: Path) -> Iterator[Mapping[str, JSONValue]]:
                         ) from error
                     truncate_at = offset
                     break
-                events.append(event)
+                transitions.add(event)
                 yield event
                 offset += len(line)
                 line = next_line
@@ -457,57 +457,86 @@ def _event_key(event: Mapping[str, JSONValue]) -> tuple[object, ...]:
 def _validate_transition(
     event: Mapping[str, JSONValue], events: Sequence[Mapping[str, JSONValue]]
 ) -> bool:
-    key = _event_key(event)
-    for previous in events:
-        if _event_key(previous) == key:
-            comparable = {field: value for field, value in previous.items() if field != "timestamp"}
-            current = {field: value for field, value in event.items() if field != "timestamp"}
-            if comparable == current:
+    return _TransitionIndex(events).validate(event)
+
+
+def _same_event(
+    previous: Mapping[str, JSONValue], current: Mapping[str, JSONValue]
+) -> bool:
+    return (
+        {field: value for field, value in previous.items() if field != "timestamp"}
+        == {field: value for field, value in current.items() if field != "timestamp"}
+    )
+
+
+class _TransitionIndex:
+    """Index the event state needed to validate append transitions in constant time."""
+
+    def __init__(self, events: Sequence[Mapping[str, JSONValue]] = ()) -> None:
+        self._events_by_key: dict[tuple[object, ...], Mapping[str, JSONValue]] = {}
+        self._discovered_items: set[tuple[object, object]] = set()
+        self._failed_items: set[tuple[object, object]] = set()
+        self._purge_intents: set[tuple[object, ...]] = set()
+        self._prepared_switches: set[tuple[object, object]] = set()
+        self._committed_switches: set[object] = set()
+        for event in events:
+            self.add(event)
+
+    def validate(self, event: Mapping[str, JSONValue]) -> bool:
+        key = _event_key(event)
+        previous = self._events_by_key.get(key)
+        if previous is not None:
+            if _same_event(previous, event):
                 return False
             raise ValueError("PST manifest contains a conflicting duplicate idempotency key")
-    event_name = cast(str, event["event"])
-    import_uuid = event["import_uuid"]
-    if event_name in {"item_saved", "item_parse_failed", "item_oversize"}:
-        source_item_key = event["source_item_key"]
-        if not any(
-            previous["import_uuid"] == import_uuid
-            and previous.get("source_item_key") == source_item_key
-            and previous["event"] == "item_discovered"
-            for previous in events
+
+        event_name = cast(str, event["event"])
+        import_uuid = event["import_uuid"]
+        if event_name in {"item_saved", "item_parse_failed", "item_oversize"}:
+            if (import_uuid, event["source_item_key"]) not in self._discovered_items:
+                raise ValueError(f"{event_name} requires item_discovered first")
+        elif event_name == "item_reparsed":
+            if (import_uuid, event["source_item_key"]) not in self._failed_items:
+                raise ValueError("item_reparsed requires an earlier parse failure")
+        elif event_name == "purged":
+            if _event_key(event)[1:] not in self._purge_intents:
+                raise ValueError("purged requires a matching purge_intent")
+        elif event_name == "generation_switch_committed":
+            switch = (import_uuid, event.get("replaces_import_uuid"))
+            if switch not in self._prepared_switches:
+                raise ValueError(
+                    "generation_switch_committed requires generation_switch_prepared"
+                )
+        elif (
+            event_name == "generation_superseded"
+            and import_uuid not in self._committed_switches
         ):
-            raise ValueError(f"{event_name} requires item_discovered first")
-    elif event_name == "item_reparsed":
-        source_item_key = event["source_item_key"]
-        if not any(
-            previous["import_uuid"] == import_uuid
-            and previous.get("source_item_key") == source_item_key
-            and previous["event"] in {"item_parse_failed", "item_oversize"}
-            for previous in events
-        ):
-            raise ValueError("item_reparsed requires an earlier parse failure")
-    elif event_name == "purged":
-        if not any(
-            previous["event"] == "purge_intent"
-            and _event_key(previous)[1:] == _event_key(event)[1:]
-            for previous in events
-        ):
-            raise ValueError("purged requires a matching purge_intent")
-    elif event_name == "generation_switch_committed":
-        if not any(
-            previous["event"] == "generation_switch_prepared"
-            and previous["import_uuid"] == import_uuid
-            and previous.get("replaces_import_uuid") == event.get("replaces_import_uuid")
-            for previous in events
-        ):
-            raise ValueError("generation_switch_committed requires generation_switch_prepared")
-    elif event_name == "generation_superseded":
-        if not any(
-            previous["event"] == "generation_switch_committed"
-            and previous["import_uuid"] == import_uuid
-            for previous in events
-        ):
-            raise ValueError("generation_superseded requires generation_switch_committed")
-    return True
+            raise ValueError(
+                "generation_superseded requires generation_switch_committed"
+            )
+        return True
+
+    def add(self, event: Mapping[str, JSONValue]) -> None:
+        key = _event_key(event)
+        self._events_by_key.setdefault(key, event)
+        event_name = cast(str, event["event"])
+        import_uuid = event["import_uuid"]
+        if event_name == "item_discovered":
+            self._discovered_items.add((import_uuid, event["source_item_key"]))
+        elif event_name in {"item_parse_failed", "item_oversize"}:
+            self._failed_items.add((import_uuid, event["source_item_key"]))
+        elif event_name == "purge_intent":
+            self._purge_intents.add(key[1:])
+        elif event_name == "generation_switch_prepared":
+            self._prepared_switches.add((import_uuid, event.get("replaces_import_uuid")))
+        elif event_name == "generation_switch_committed":
+            self._committed_switches.add(import_uuid)
+
+
+def _validate_transition_indexed(
+    event: Mapping[str, JSONValue], index: _TransitionIndex
+) -> bool:
+    return index.validate(event)
 
 
 class PstManifestWriter(BasePstManifestWriter, BaseManifestWriter):
@@ -524,6 +553,7 @@ class PstManifestWriter(BasePstManifestWriter, BaseManifestWriter):
             if (self._directory / _ITEMS_FILENAME).is_file()
             else []
         )
+        self._transition_index = _TransitionIndex(self._events)
 
     def _write_snapshot(self, filename: str, payload: Mapping[str, JSONValue]) -> None:
         if filename == _IMPORT_FILENAME:
@@ -567,7 +597,7 @@ class PstManifestWriter(BasePstManifestWriter, BaseManifestWriter):
         payload = _validate_event(event)
         if payload["import_uuid"] != self._import_uuid:
             raise ValueError("PST manifest event import_uuid does not match the writer")
-        if not _validate_transition(payload, self._events):
+        if not _validate_transition_indexed(payload, self._transition_index):
             return
         encoded = _encode_event(payload)
         with storage_io():
@@ -576,6 +606,7 @@ class PstManifestWriter(BasePstManifestWriter, BaseManifestWriter):
                 self._handle = (self._directory / _ITEMS_FILENAME).open("ab")
             self._handle.write(encoded)
         self._events.append(payload)
+        self._transition_index.add(payload)
 
     def read_events(self) -> list[Mapping[str, JSONValue]]:
         return list(self._events)
@@ -623,11 +654,8 @@ class PstManifestReader(BasePstManifestReader):
         return [cast(Mapping[str, JSONValue], folder) for folder in folders]
 
     def read_all_events(self) -> Iterator[Mapping[str, JSONValue]]:
-        events: list[Mapping[str, JSONValue]] = []
         try:
-            for event in read_events(self._directory / _ITEMS_FILENAME):
-                _validate_transition(event, events)
-                events.append(event)
+            events = list(read_events(self._directory / _ITEMS_FILENAME))
         except ValueError as error:
             raise ManifestCorruptError(str(error)) from error
         return iter(events)

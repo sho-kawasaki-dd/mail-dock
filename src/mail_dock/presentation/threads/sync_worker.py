@@ -600,7 +600,13 @@ class SyncWorker(Worker):
                         ),
                         pst_storage=pst_storage,
                     )
-                stage_b_total = len(list(repository.list_items(import_id)))
+                import_record = repository.get_import(import_id)
+                stage_b_total_value = (
+                    import_record.get("total_files") if import_record is not None else None
+                )
+                stage_b_total = (
+                    int(stage_b_total_value) if isinstance(stage_b_total_value, int) else None
+                )
                 stage_b: StageBResult = run_stage_b(
                     repository,
                     pst_manifest,

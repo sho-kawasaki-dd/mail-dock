@@ -1,11 +1,13 @@
 import uuid
 import zlib
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
 from mail_dock.domain.errors import ManifestCorruptError
 from mail_dock.domain.ports import JSONValue
+from mail_dock.infrastructure.storage import pst_manifest
 from mail_dock.infrastructure.storage.pst_manifest import (
     PstManifestReader,
     PstManifestWriter,
@@ -74,6 +76,33 @@ def test_pst_manifest_writes_verified_snapshots_and_idempotent_events(tmp_path: 
         "item_saved",
     ]
     assert not list((tmp_path / "tmp").iterdir())
+
+
+def test_pst_manifest_transition_validation_uses_an_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import_uuid = str(uuid.uuid4())
+    event_count = 100
+    event_key_calls = 0
+    original_event_key = pst_manifest._event_key
+
+    def counted_event_key(event: Mapping[str, JSONValue]) -> tuple[object, ...]:
+        nonlocal event_key_calls
+        event_key_calls += 1
+        return original_event_key(event)
+
+    monkeypatch.setattr(pst_manifest, "_event_key", counted_event_key)
+    with PstManifestWriter(tmp_path, import_uuid) as writer:
+        for index in range(event_count):
+            writer.append(
+                {
+                    **_discovered(import_uuid),
+                    "source_item_key": f"Inbox/{index}.eml",
+                    "source_relative_path": f"Inbox/{index}.eml",
+                }
+            )
+
+    assert event_key_calls <= event_count * 2
 
 
 def test_pst_manifest_replays_item_purge_and_generation_lifecycle_events(

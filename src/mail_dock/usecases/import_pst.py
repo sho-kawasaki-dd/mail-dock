@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -42,6 +42,7 @@ from mail_dock.domain.repository import (
 _HASH_LENGTH = hashlib.sha256().digest_size * 2
 _STAGE_SCHEMA_VERSION = 1
 _MAX_PARSE_SIZE = 100 * 1024 * 1024
+_DEFAULT_BATCH_SOURCE_BYTES = 256 * 1024 * 1024
 _COMPLETE_STATUSES = frozenset({"completed", "completed_with_errors"})
 _INCOMPLETE_STATUSES = frozenset(
     {
@@ -940,6 +941,28 @@ def _event_by_item(
     }
 
 
+def _stage_b_batches(
+    items: Sequence[MessageRecord],
+    *,
+    batch_size: int,
+    batch_source_bytes: int,
+) -> Iterator[list[MessageRecord]]:
+    current: list[MessageRecord] = []
+    current_size = 0
+    for item in items:
+        source_size = int(item["source_size_bytes"])
+        if current and (
+            len(current) >= batch_size or current_size + source_size > batch_source_bytes
+        ):
+            yield current
+            current = []
+            current_size = 0
+        current.append(item)
+        current_size += source_size
+    if current:
+        yield current
+
+
 def run_stage_b(
     repository: BasePstImportRepository,
     manifest: BasePstManifestWriter,
@@ -950,6 +973,7 @@ def run_stage_b(
     account_id: str,
     staging_root: os.PathLike[str],
     batch_size: int = 100,
+    batch_source_bytes: int = _DEFAULT_BATCH_SOURCE_BYTES,
     cancel: CancelToken | None = None,
     on_progress: Callable[[int], None] | None = None,
     storage_state: StorageWriteGate | None = None,
@@ -959,25 +983,40 @@ def run_stage_b(
 
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
+    if batch_source_bytes <= 0:
+        raise ValueError("batch_source_bytes must be positive")
     token = cancel or CancelToken()
     progress = on_progress or (lambda _count: None)
     root = pst_storage.normalize_path(staging_root)
     marker = read_stage_a_marker(pst_storage.marker_path(root), pst_storage)
     if marker["import_uuid"] != import_uuid:
         raise UnreadableArchive("Stage A marker import_uuid does not match the import")
-    items = list(repository.list_incomplete_items(import_id))
-    saved_events = _event_by_item(manifest.read_events(), "item_saved")
-    parse_failed_events = _event_by_item(manifest.read_events(), "item_parse_failed")
-    oversize_events = _event_by_item(manifest.read_events(), "item_oversize")
+    all_items = list(repository.list_items(import_id))
+    items = [
+        item for item in all_items if item.get("status") not in {"saved", "completed"}
+    ]
+    events = manifest.read_events()
+    saved_events = _event_by_item(events, "item_saved")
+    parse_failed_events = _event_by_item(events, "item_parse_failed")
+    oversize_events = _event_by_item(events, "item_oversize")
+    total_count = len(all_items)
+    ingested_count = sum(
+        1 for item in all_items if item.get("status") in {"saved", "completed"}
+    )
+    failed_count = sum(
+        1 for item in all_items if item.get("error_class") in {"parse", "oversize"}
+    )
     processed_count = 0
     progress(processed_count)
 
     _ensure_write_allowed(storage_state)
     repository.update_import_status(import_id, "ingesting", staging_path=str(root))
     try:
-        for offset in range(0, len(items), batch_size):
+        batches = _stage_b_batches(
+            items, batch_size=batch_size, batch_source_bytes=batch_source_bytes
+        )
+        for batch in batches:
             token.raise_if_cancelled()
-            batch = items[offset : offset + batch_size]
             prepared: list[
                 tuple[dict[str, object], dict[str, object], MessageContents | None, str]
             ] = []
@@ -1079,6 +1118,12 @@ def run_stage_b(
 
             _ensure_write_allowed(storage_state)
             manifest.flush_and_sync()
+            projected_ingested_count = ingested_count + len(batch)
+            projected_failed_count = failed_count + sum(
+                1
+                for item_update, _message, _contents, _folder_name in prepared
+                if item_update.get("error_class") in {"parse", "oversize"}
+            )
             repository.begin_batch()
             try:
                 for item_update, message, contents, folder_name in prepared:
@@ -1095,19 +1140,12 @@ def run_stage_b(
                     message_id = repository.add_message(message, contents)
                     item_update["message_row_id"] = message_id
                     repository.upsert_import_item(item_update)
-                batch_items = list(repository.list_items(import_id))
-                batch_ingested = sum(
-                    1 for item in batch_items if item.get("status") in {"saved", "completed"}
-                )
-                batch_failed = sum(
-                    1 for item in batch_items if item.get("error_class") in {"parse", "oversize"}
-                )
                 repository.update_import_status(
                     import_id,
                     "ingesting",
-                    total_files=len(batch_items),
-                    ingested_count=batch_ingested,
-                    failed_count=batch_failed,
+                    total_files=total_count,
+                    ingested_count=projected_ingested_count,
+                    failed_count=projected_failed_count,
                     staging_path=str(root),
                     finished_at=None,
                 )
@@ -1115,17 +1153,12 @@ def run_stage_b(
             except Exception:
                 repository.rollback_batch()
                 raise
+            ingested_count = projected_ingested_count
+            failed_count = projected_failed_count
             processed_count += len(batch)
             progress(processed_count)
 
-        all_items = list(repository.list_items(import_id))
-        ingested_count = sum(
-            1 for item in all_items if item.get("status") in {"saved", "completed"}
-        )
-        failed_count = sum(
-            1 for item in all_items if item.get("error_class") in {"parse", "oversize"}
-        )
-        remaining_count = len(all_items) - ingested_count
+        remaining_count = total_count - ingested_count
         final_status = (
             "failed_resumable"
             if remaining_count
@@ -1137,7 +1170,7 @@ def run_stage_b(
         repository.update_import_status(
             import_id,
             final_status,
-            total_files=len(all_items),
+            total_files=total_count,
             ingested_count=ingested_count,
             failed_count=failed_count,
             staging_path=str(root) if remaining_count else None,

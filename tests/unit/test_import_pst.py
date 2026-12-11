@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -16,6 +16,7 @@ from mail_dock.domain.errors import (
 )
 from mail_dock.domain.fetcher import CancelToken
 from mail_dock.domain.importer import ArchiveInfo, BaseArchiveImporter, ExtractResult, ImportOptions
+from mail_dock.domain.repository import MessageRecord
 from mail_dock.infrastructure.storage.eml_storage import EmlStorage
 from mail_dock.infrastructure.storage.pst_import_storage import PstImportStorage
 from mail_dock.infrastructure.storage.pst_manifest import (
@@ -145,6 +146,21 @@ class _FailingCommitRepository(InMemoryPstImportRepository):
         if self.commit_attempts == self.fail_on:
             raise RuntimeError("database commit failed")
         super().commit_batch()
+
+
+class _CountingPstRepository(InMemoryPstImportRepository):
+    def __init__(self) -> None:
+        super().__init__()
+        self.list_items_calls = 0
+        self.commit_calls = 0
+
+    def list_items(self, import_id: int) -> Sequence[MessageRecord]:
+        self.list_items_calls += 1
+        return super().list_items(import_id)
+
+    def commit_batch(self) -> None:
+        super().commit_batch()
+        self.commit_calls += 1
 
 
 class _WriteGate:
@@ -455,6 +471,61 @@ def test_run_stage_b_saves_messages_in_batches_and_removes_staging(tmp_path: Pat
     assert repository.messages[1]["date_sent"] is None
     events = list(PstManifestReader(tmp_path, import_uuid).read_all_events())
     assert [event["event"] for event in events][-1] == "item_saved"
+
+
+def test_run_stage_b_reads_inventory_once_and_obeys_source_byte_budget(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "archive.pst"
+    source.write_bytes(b"pst-content")
+    repository = _CountingPstRepository()
+    import_uuid = "12345678-1234-4234-8234-123456789abd"
+    import_id = repository.create_import(
+        _record(import_uuid, hashlib.sha256(source.read_bytes()).hexdigest(), status="new")
+    )
+    extractor = _MultiFileExtractor(
+        (
+            ("Store/Inbox/1.eml", b"Subject: one\n\nbody\n"),
+            ("Store/Inbox/2.eml", b"Subject: two\n\nbody\n"),
+        )
+    )
+    with PstManifestWriter(tmp_path, import_uuid) as manifest:
+        stage_a = run_stage_a(
+            repository,
+            manifest,
+            extractor,
+            import_id=import_id,
+            import_uuid=import_uuid,
+            account_id="pst-account",
+            source=source,
+            storage_root=tmp_path,
+            source_snapshot=snapshot_source_file(source, pst_storage=PST_STORAGE),
+            readpst_version="0.6.76",
+            options=ImportOptions("Archive", "cp932"),
+            pst_storage=PST_STORAGE,
+        )
+
+    repository.list_items_calls = 0
+    repository.commit_calls = 0
+    progress: list[int] = []
+    with PstManifestWriter(tmp_path, import_uuid) as manifest:
+        result = run_stage_b(
+            repository,
+            manifest,
+            EmlStorage(tmp_path),
+            import_id=import_id,
+            import_uuid=import_uuid,
+            account_id="pst-account",
+            staging_root=stage_a.staging_root,
+            batch_source_bytes=1,
+            on_progress=progress.append,
+            pst_storage=PST_STORAGE,
+        )
+
+    assert result.status == "completed"
+    assert repository.list_items_calls == 1
+    assert repository.commit_calls == 2
+    assert progress == [0, 1, 2]
 
 
 def test_run_stage_b_rolls_back_a_failed_database_batch_and_resumes_from_manifest(

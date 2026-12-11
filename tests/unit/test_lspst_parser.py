@@ -1,5 +1,7 @@
 import struct
+from io import BytesIO
 from pathlib import Path
+from typing import cast
 
 from mail_dock.domain.importer import ArchiveFolder
 from mail_dock.infrastructure.importers.lspst_parser import (
@@ -50,3 +52,23 @@ def test_detect_pst_format_returns_unknown_for_invalid_or_unsupported_input(
     assert detect_pst_format(invalid) == "unknown"
     assert detect_pst_format(unsupported) == "unknown"
     assert detect_pst_format(tmp_path / "missing.pst") == "unknown"
+
+
+def test_detect_pst_format_reads_only_the_required_header_bytes() -> None:
+    read_sizes: list[int] = []
+
+    class TrackedFile(BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            read_sizes.append(-1 if size is None else size)
+            return super().read(size)
+
+    class HeaderOnlySource:
+        def __init__(self) -> None:
+            self.file = TrackedFile(b"!BDN" + b"\0" * 6 + struct.pack("<H", 23))
+
+        def open(self, mode: str) -> TrackedFile:
+            assert mode == "rb"
+            return self.file
+
+    assert detect_pst_format(cast(Path, HeaderOnlySource())) == "unicode"
+    assert read_sizes == [12]

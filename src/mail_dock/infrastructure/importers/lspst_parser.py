@@ -15,6 +15,7 @@ _FOLDER_LINE = re.compile(r'^Folder[ \t]+"(?P<name>.*)"[ \t]*$')
 _PST_SIGNATURE = b"!BDN"
 _PST_VERSION_OFFSET = 10
 _PST_VERSION_SIZE = 2
+_PST_HEADER_SIZE = _PST_VERSION_OFFSET + _PST_VERSION_SIZE
 _ANSI_VERSIONS = frozenset({14})
 _UNICODE_VERSIONS = frozenset({15, 23, 24})
 
@@ -80,12 +81,15 @@ def detect_pst_format(source: Path | bytes | bytearray) -> PstFormat:
     """
 
     try:
-        header = bytes(source) if isinstance(source, (bytes, bytearray)) else source.read_bytes()
+        if isinstance(source, (bytes, bytearray)):
+            header = bytes(source[:_PST_HEADER_SIZE])
+        else:
+            with source.open("rb") as source_file:
+                header = source_file.read(_PST_HEADER_SIZE)
     except OSError:
         return "unknown"
 
-    version_end = _PST_VERSION_OFFSET + _PST_VERSION_SIZE
-    if len(header) < version_end or header[: len(_PST_SIGNATURE)] != _PST_SIGNATURE:
+    if len(header) < _PST_HEADER_SIZE or header[: len(_PST_SIGNATURE)] != _PST_SIGNATURE:
         return "unknown"
 
     version = struct.unpack_from("<H", header, _PST_VERSION_OFFSET)[0]
