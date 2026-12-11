@@ -992,20 +992,14 @@ def run_stage_b(
     if marker["import_uuid"] != import_uuid:
         raise UnreadableArchive("Stage A marker import_uuid does not match the import")
     all_items = list(repository.list_items(import_id))
-    items = [
-        item for item in all_items if item.get("status") not in {"saved", "completed"}
-    ]
+    items = [item for item in all_items if item.get("status") not in {"saved", "completed"}]
     events = manifest.read_events()
     saved_events = _event_by_item(events, "item_saved")
     parse_failed_events = _event_by_item(events, "item_parse_failed")
     oversize_events = _event_by_item(events, "item_oversize")
     total_count = len(all_items)
-    ingested_count = sum(
-        1 for item in all_items if item.get("status") in {"saved", "completed"}
-    )
-    failed_count = sum(
-        1 for item in all_items if item.get("error_class") in {"parse", "oversize"}
-    )
+    ingested_count = sum(1 for item in all_items if item.get("status") in {"saved", "completed"})
+    failed_count = sum(1 for item in all_items if item.get("error_class") in {"parse", "oversize"})
     processed_count = 0
     progress(processed_count)
 

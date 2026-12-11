@@ -460,13 +460,10 @@ def _validate_transition(
     return _TransitionIndex(events).validate(event)
 
 
-def _same_event(
-    previous: Mapping[str, JSONValue], current: Mapping[str, JSONValue]
-) -> bool:
-    return (
-        {field: value for field, value in previous.items() if field != "timestamp"}
-        == {field: value for field, value in current.items() if field != "timestamp"}
-    )
+def _same_event(previous: Mapping[str, JSONValue], current: Mapping[str, JSONValue]) -> bool:
+    return {field: value for field, value in previous.items() if field != "timestamp"} == {
+        field: value for field, value in current.items() if field != "timestamp"
+    }
 
 
 class _TransitionIndex:
@@ -504,16 +501,9 @@ class _TransitionIndex:
         elif event_name == "generation_switch_committed":
             switch = (import_uuid, event.get("replaces_import_uuid"))
             if switch not in self._prepared_switches:
-                raise ValueError(
-                    "generation_switch_committed requires generation_switch_prepared"
-                )
-        elif (
-            event_name == "generation_superseded"
-            and import_uuid not in self._committed_switches
-        ):
-            raise ValueError(
-                "generation_superseded requires generation_switch_committed"
-            )
+                raise ValueError("generation_switch_committed requires generation_switch_prepared")
+        elif event_name == "generation_superseded" and import_uuid not in self._committed_switches:
+            raise ValueError("generation_superseded requires generation_switch_committed")
         return True
 
     def add(self, event: Mapping[str, JSONValue]) -> None:
@@ -533,9 +523,7 @@ class _TransitionIndex:
             self._committed_switches.add(import_uuid)
 
 
-def _validate_transition_indexed(
-    event: Mapping[str, JSONValue], index: _TransitionIndex
-) -> bool:
+def _validate_transition_indexed(event: Mapping[str, JSONValue], index: _TransitionIndex) -> bool:
     return index.validate(event)
 
 
