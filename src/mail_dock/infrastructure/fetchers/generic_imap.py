@@ -424,8 +424,7 @@ class GenericImapFetcher(BaseMailFetcher):
         data = self._uid_command(
             "FETCH",
             "1:*",
-            f"(UID FLAGS{gmail_fields})",
-            f"(CHANGEDSINCE {modseq})",
+            f"(UID FLAGS{gmail_fields}) (CHANGEDSINCE {modseq})",
         )
         for item in data:
             if not isinstance(item, (bytes, tuple, list)):

@@ -323,9 +323,7 @@ def test_iter_flags_since_uses_condstore_and_reads_highest_modseq(fake_imap: Non
     assert fetcher.get_highest_modseq() == 42
     assert refs[0].flags == (r"\Flagged",)
     assert ("ENABLE", ("CONDSTORE",)) in FakeImap.instances[0].commands
-    assert ("FETCH", ("1:*", "(UID FLAGS)", "(CHANGEDSINCE 41)")) in (
-        FakeImap.instances[0].commands
-    )
+    assert ("FETCH", ("1:*", "(UID FLAGS) (CHANGEDSINCE 41)")) in (FakeImap.instances[0].commands)
 
 
 def test_select_folder_reports_nomodseq_as_unavailable(fake_imap: None) -> None:
@@ -589,7 +587,7 @@ def test_google_condstore_flag_refresh_requests_gmail_labels(fake_imap: None) ->
     fetch_command = next(
         command for command in FakeImap.instances[0].commands if command[0] == "FETCH"
     )
-    assert fetch_command[1] == ("1:*", "(UID FLAGS X-GM-LABELS)", "(CHANGEDSINCE 41)")
+    assert fetch_command[1] == ("1:*", "(UID FLAGS X-GM-LABELS) (CHANGEDSINCE 41)")
 
 
 @pytest.mark.parametrize(
