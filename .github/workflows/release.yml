@@ -41,6 +41,8 @@ jobs:
     needs: verify
     runs-on: windows-latest
     timeout-minutes: 120
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
