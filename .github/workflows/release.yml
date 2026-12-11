@@ -106,6 +106,8 @@ jobs:
 
       - name: Build release bundle and installer
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $lock = Get-Content -LiteralPath packaging\qt\qt-source.lock.json -Raw | ConvertFrom-Json
           $qtRoot = Join-Path $PWD "build\sources\qt"

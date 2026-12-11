@@ -49,8 +49,13 @@ function Get-VerifiedFile($Record, [string]$Destination, [bool]$UseMirror) {
         Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
         if (-not $UseMirror) { throw }
         $slug = Get-RepositorySlug
-        $mirrorUrl = "https://github.com/$slug/releases/download/$($lock.mirror_release_tag)/$($Record.filename)"
-        Invoke-WebRequest -Uri $mirrorUrl -OutFile $temporary -UseBasicParsing
+        if ($env:GH_TOKEN -or $env:GITHUB_TOKEN) {
+            & gh release download $lock.mirror_release_tag --repo $slug --pattern $Record.filename --output $temporary
+            if ($LASTEXITCODE -ne 0) { throw "Could not download mirror asset $($Record.filename)" }
+        } else {
+            $mirrorUrl = "https://github.com/$slug/releases/download/$($lock.mirror_release_tag)/$($Record.filename)"
+            Invoke-WebRequest -Uri $mirrorUrl -OutFile $temporary -UseBasicParsing
+        }
         if ((Get-Sha256 $temporary) -ne $Record.sha256) { throw "SHA-256 mismatch from mirror asset $($Record.filename)" }
     }
     Move-Item -LiteralPath $temporary -Destination $Destination -Force
