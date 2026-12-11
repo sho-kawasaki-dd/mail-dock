@@ -180,9 +180,7 @@ def backfill_snapshots(
         account_id = str(account.get("id", account.get("account_id", "")))
         if not account_id:
             continue
-        latest_account, latest_folders = _latest_snapshots(
-            manifest_reader_factory(account_id)
-        )
+        latest_account, latest_folders = _latest_snapshots(manifest_reader_factory(account_id))
         pending: list[Mapping[str, JSONValue]] = []
         if latest_account is None:
             pending.append(_account_event(account))

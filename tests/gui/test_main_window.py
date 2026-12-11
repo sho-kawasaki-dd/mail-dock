@@ -375,8 +375,8 @@ def test_remote_delete_is_enabled_until_trash_folder_guidance_is_needed(
         lambda _parent, title, message: warnings.append((title, message)),
     )
     dry_run_calls: list[tuple[int, ...]] = []
-    cast(Any, window.sync_worker).dry_run_remote_delete = (
-        lambda message_ids, *_args, **_kwargs: dry_run_calls.append(message_ids)
+    cast(Any, window.sync_worker).dry_run_remote_delete = lambda message_ids, *_args, **_kwargs: (
+        dry_run_calls.append(message_ids)
     )
 
     assert window.delete_remote_action.isEnabled()
@@ -415,8 +415,8 @@ def test_remote_delete_stops_before_dry_run_when_selection_exceeds_limit(
         lambda _parent, title, message: warnings.append((title, message)),
     )
     dry_run_calls: list[tuple[int, ...]] = []
-    cast(Any, window.sync_worker).dry_run_remote_delete = (
-        lambda message_ids, *_args, **_kwargs: dry_run_calls.append(message_ids)
+    cast(Any, window.sync_worker).dry_run_remote_delete = lambda message_ids, *_args, **_kwargs: (
+        dry_run_calls.append(message_ids)
     )
 
     window._start_remote_delete()
@@ -445,10 +445,8 @@ def test_remote_delete_at_limit_starts_dry_run_with_fixed_limit(
     )
     window._update_message_actions()
     calls: list[dict[str, object]] = []
-    cast(Any, window.sync_worker).dry_run_remote_delete = (
-        lambda message_ids, *_args, **kwargs: calls.append(
-            {"message_ids": message_ids, **kwargs}
-        )
+    cast(Any, window.sync_worker).dry_run_remote_delete = lambda message_ids, *_args, **kwargs: (
+        calls.append({"message_ids": message_ids, **kwargs})
     )
 
     window._start_remote_delete()
