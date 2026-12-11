@@ -18,6 +18,7 @@ from mail_dock.domain.errors import (
     FetchError,
     MailDockError,
     OperationCancelledError,
+    RemoteDeleteBatchLimitError,
     StorageDetachedError,
 )
 from mail_dock.domain.fetcher import BaseMailFetcher, CancelToken
@@ -46,6 +47,7 @@ from mail_dock.presentation.errors import user_message
 from mail_dock.presentation.threads.worker import OperationGate, Worker, _Task, operation_gate
 from mail_dock.usecases.account_guards import is_pst_account
 from mail_dock.usecases.delete_remote import (
+    DEFAULT_DELETE_BATCH_LIMIT,
     DeleteDryRunResult,
     DeleteResult,
     DeleteScope,
@@ -870,6 +872,7 @@ class SyncWorker(Worker):
         folder_id: int | None = None,
         exclude_flagged: bool = False,
         scope: DeleteScope | None = None,
+        delete_batch_limit: int | None = None,
     ) -> CancelToken:
         """Build a remote-delete plan without contacting the IMAP server."""
 
@@ -884,6 +887,7 @@ class SyncWorker(Worker):
                     folder_id=folder_id,
                     exclude_flagged=exclude_flagged,
                     scope=scope,
+                    delete_batch_limit=delete_batch_limit,
                 ),
             )
 
@@ -895,15 +899,25 @@ class SyncWorker(Worker):
         storage_state: object,
         *,
         mode: str = "trash",
-        delete_batch_limit: int = 1000,
+        delete_batch_limit: int = DEFAULT_DELETE_BATCH_LIMIT,
     ) -> CancelToken:
         """Execute a reviewed plan grouped by account on the write worker."""
 
         def operation(_token: CancelToken) -> _SyncTaskResult:
             repository = self._repository_factory()
             effective_delete_batch_limit = (
-                plan.scope.delete_batch_limit if plan.scope is not None else delete_batch_limit
+                plan.scope.delete_batch_limit
+                if plan.scope is not None
+                else (
+                    plan.delete_batch_limit
+                    if plan.delete_batch_limit is not None
+                    else delete_batch_limit
+                )
             )
+            if len(plan.candidates) > effective_delete_batch_limit:
+                raise RemoteDeleteBatchLimitError(
+                    len(plan.candidates), effective_delete_batch_limit
+                )
             candidates_by_account: dict[str, list[Any]] = {}
             for candidate in plan.candidates:
                 candidates_by_account.setdefault(candidate.account_id, []).append(candidate)

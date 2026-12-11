@@ -12,6 +12,7 @@ from typing import Any, Protocol, cast
 from mail_dock.domain.errors import (
     FetchError,
     PermanentError,
+    RemoteDeleteBatchLimitError,
     StorageDetachedError,
     StorageError,
     TransientError,
@@ -90,6 +91,7 @@ class DeleteDryRunResult:
     total_size_bytes: int = 0
     exclude_flagged: bool = False
     scope: DeleteScope | None = None
+    delete_batch_limit: int | None = None
 
     @property
     def items(self) -> tuple[DeleteCandidate, ...]:
@@ -279,9 +281,12 @@ def dry_run(
     folder_id: Any | None = None,
     exclude_flagged: bool = False,
     scope: DeleteScope | None = None,
+    delete_batch_limit: int | None = None,
 ) -> DeleteDryRunResult:
     """Build a deletion plan after verifying every local prerequisite."""
 
+    if delete_batch_limit is not None and delete_batch_limit <= 0:
+        raise ValueError("delete_batch_limit must be positive")
     selected_message_ids = tuple(message_ids)
     selected_records = [repo.get_message(message_id) for message_id in selected_message_ids]
     for record in selected_records:
@@ -355,6 +360,7 @@ def dry_run(
         total_size_bytes=sum(candidate.size_bytes for candidate in candidates),
         exclude_flagged=exclude_flagged,
         scope=scope,
+        delete_batch_limit=delete_batch_limit,
     )
 
 
@@ -689,7 +695,7 @@ def execute(
         raise ValueError("delete_batch_limit must be positive")
 
     if len(items) > delete_batch_limit:
-        raise ValueError(f"delete plan exceeds the batch limit ({delete_batch_limit})")
+        raise RemoteDeleteBatchLimitError(len(items), delete_batch_limit)
     google_account_ids = {
         account.get("id")
         for account in repo.list_accounts()

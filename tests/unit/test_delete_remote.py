@@ -1134,7 +1134,9 @@ def test_execute_rejects_a_batch_larger_than_the_configured_limit() -> None:
     manifest = MemoryManifest()
     fetcher = DeleteFetcher()
 
-    with pytest.raises(ValueError, match="batch limit"):
+    from mail_dock.domain.errors import RemoteDeleteBatchLimitError
+
+    with pytest.raises(RemoteDeleteBatchLimitError) as raised:
         execute(
             fetcher,
             repository,
@@ -1145,6 +1147,8 @@ def test_execute_rejects_a_batch_larger_than_the_configured_limit() -> None:
             delete_batch_limit=1,
         )
 
+    assert raised.value.candidate_count == 2
+    assert raised.value.delete_batch_limit == 1
     assert fetcher.calls == []
     assert manifest.events == []
 

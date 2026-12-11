@@ -325,6 +325,17 @@ REMOTE_DELETE_DISABLED_NO_FOLDER = "フォルダを選択してください。"
 REMOTE_DELETE_DISABLED_EMPTY_LIST = "一覧にメールがありません。"
 REMOTE_DELETE_DISABLED_LOCAL_TRASH = "ローカルゴミ箱のメールは対象にできません。"
 REMOTE_DELETE_DISABLED_GMAIL_LABEL = "Gmailアカウントのラベルを選択してください。"
+REMOTE_DELETE_LIMIT_EXCEEDED_TITLE = "サーバー削除の上限を超えています"
+REMOTE_DELETE_LIMIT_EXCEEDED_MESSAGE = (
+    "選択したメールは {selected:,} 件ですが、1回の削除上限は {limit:,} 件です。\n"
+    "選択するメールを減らすか、設定の「1回のサーバー削除上限」を変更してから"
+    "もう一度お試しください。"
+)
+REMOTE_DELETE_TRASH_FOLDER_REQUIRED_TITLE = "サーバーのゴミ箱フォルダが必要です"
+REMOTE_DELETE_TRASH_FOLDER_REQUIRED_MESSAGE = (
+    "ゴミ箱へ移動する削除モードでは、サーバーのゴミ箱フォルダを指定する必要があります。\n"
+    "設定の「サーバーのゴミ箱フォルダ」を指定してから、もう一度お試しください。"
+)
 
 DIALOG_REMOTE_DELETE_DRY_RUN_TITLE = "サーバーから削除: 対象確認"
 DIALOG_REMOTE_DELETE_LIST_OPTIONS_TITLE = "一覧の全件をサーバーから削除"
@@ -354,6 +365,10 @@ DIALOG_REMOTE_DELETE_DRY_RUN_COUNTS = (
 DIALOG_REMOTE_DELETE_DRY_RUN_TRUNCATED_WARNING = (
     "設定上限を超えたメールは今回の対象外です。"
     "失敗が続く場合は原因を解消するか、条件を変更してください。"
+)
+DIALOG_REMOTE_DELETE_DRY_RUN_LIMIT_WARNING = (
+    "削除対象 {count:,} 件が、1回の削除上限 {limit:,} 件を超えています。"
+    "対象を減らすか、設定で上限を変更してからやり直してください。"
 )
 DIALOG_REMOTE_DELETE_REASON_REMOTE_STATE = "削除可能なサーバー状態ではありません"
 DIALOG_REMOTE_DELETE_REASON_FLAGGED = "スター付きのため除外"
@@ -421,6 +436,10 @@ ERROR_CONFIG_VERSION = "設定ファイルが新しいバージョンで作成�
 ERROR_STORAGE = "ローカルストレージを使用できません。ログを確認してください。"
 ERROR_STORAGE_ROOT_MISSING = "ストレージルートが見つかりません。"
 ERROR_OVERSIZE = "メッセージがサイズ上限を超えています。"
+ERROR_REMOTE_DELETE_BATCH_LIMIT = (
+    "削除対象 {count:,} 件が、1回の削除上限 {limit:,} 件を超えています。"
+    "対象を減らすか、設定で上限を変更してください。"
+)
 ERROR_MANIFEST = "永続マニフェストを確認できません。ログを確認してください。"
 ERROR_CREDENTIAL_STORE = "資格情報ストアを使用できません。ログを確認してください。"
 ERROR_SYNC_RESTART_REQUIRED = "フォルダの状態が変わりました。同期を再実行してください。"

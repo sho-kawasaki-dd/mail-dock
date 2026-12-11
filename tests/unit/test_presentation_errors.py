@@ -19,6 +19,7 @@ from mail_dock.domain.errors import (
     OperationCancelledError,
     OversizeError,
     PermanentError,
+    RemoteDeleteBatchLimitError,
     SchemaVersionTooNewError,
     SearchQueryError,
     SourceChangedError,
@@ -54,6 +55,7 @@ ERROR_TYPES = (
     PermanentError,
     UidValidityChanged,
     OversizeError,
+    RemoteDeleteBatchLimitError,
     ManifestCorruptError,
     CredentialStoreError,
     ArchiveImportError,
@@ -77,6 +79,16 @@ def test_known_error_does_not_expose_exception_detail() -> None:
     assert presentation.message == strings.ERROR_STORAGE_DETACHED
     assert "/secret/storage/path" not in presentation.message
     assert presentation.recovery_action == strings.RECOVERY_RECONNECT_STORAGE
+
+
+def test_remote_delete_limit_error_includes_safe_counts() -> None:
+    presentation = present_error(RemoteDeleteBatchLimitError(1001, 1000))
+
+    assert presentation.message == strings.ERROR_REMOTE_DELETE_BATCH_LIMIT.format(
+        count=1001,
+        limit=1000,
+    )
+    assert presentation.show_log_folder is False
 
 
 def test_unknown_exception_uses_generic_message_and_log_action() -> None:

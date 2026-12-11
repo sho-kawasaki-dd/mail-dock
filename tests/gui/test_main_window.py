@@ -353,7 +353,10 @@ def test_remote_delete_requires_attached_storage_trash_and_selection(qtbot: Any)
     window.stop_workers()
 
 
-def test_remote_delete_is_disabled_until_trash_folder_is_known(qtbot: Any) -> None:
+def test_remote_delete_is_enabled_until_trash_folder_guidance_is_needed(
+    qtbot: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     context = _Context(profile={"encryption": "unknown", "capability_level": "ok"})
     window = MainWindow(cast(Any, context))
     qtbot.addWidget(window)
@@ -366,8 +369,140 @@ def test_remote_delete_is_disabled_until_trash_folder_is_known(qtbot: Any) -> No
     )
     window._update_message_actions()
 
-    assert not window.delete_remote_action.isEnabled()
-    assert window.delete_remote_action.toolTip() == strings.REMOTE_DELETE_DISABLED_NO_TRASH
+    warnings: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "mail_dock.presentation.views.main_window.QMessageBox.warning",
+        lambda _parent, title, message: warnings.append((title, message)),
+    )
+    dry_run_calls: list[tuple[int, ...]] = []
+    cast(Any, window.sync_worker).dry_run_remote_delete = (
+        lambda message_ids, *_args, **_kwargs: dry_run_calls.append(message_ids)
+    )
+
+    assert window.delete_remote_action.isEnabled()
+    window._start_remote_delete()
+    assert dry_run_calls == []
+    assert len(warnings) == 1
+    assert strings.SETTINGS_LABEL_REMOTE_TRASH_FOLDER in warnings[0][1]
+    window.stop_workers()
+
+
+def test_remote_delete_stops_before_dry_run_when_selection_exceeds_limit(
+    qtbot: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = _Context(profile={"encryption": "unknown", "capability_level": "ok"})
+    context.remote_trash_folder = "Trash"
+    context.settings = replace(context.settings, delete_batch_limit=1)
+    window = MainWindow(cast(Any, context))
+    qtbot.addWidget(window)
+    window.message_table_model.show_thread((_summary(1), _summary(2)))
+    selection_model = window.message_list_view.selectionModel()
+    assert selection_model is not None
+    selection_model.select(
+        window.message_table_model.index(0, 0),
+        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+    )
+    selection_model.select(
+        window.message_table_model.index(1, 0),
+        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+    )
+    window._update_message_actions()
+
+    warnings: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "mail_dock.presentation.views.main_window.QMessageBox.warning",
+        lambda _parent, title, message: warnings.append((title, message)),
+    )
+    dry_run_calls: list[tuple[int, ...]] = []
+    cast(Any, window.sync_worker).dry_run_remote_delete = (
+        lambda message_ids, *_args, **_kwargs: dry_run_calls.append(message_ids)
+    )
+
+    window._start_remote_delete()
+
+    assert dry_run_calls == []
+    assert len(warnings) == 1
+    assert "2" in warnings[0][1]
+    assert "1" in warnings[0][1]
+    window.stop_workers()
+
+
+def test_remote_delete_at_limit_starts_dry_run_with_fixed_limit(
+    qtbot: Any,
+) -> None:
+    context = _Context(profile={"encryption": "unknown", "capability_level": "ok"})
+    context.remote_trash_folder = "Trash"
+    context.settings = replace(context.settings, delete_batch_limit=1)
+    window = MainWindow(cast(Any, context))
+    qtbot.addWidget(window)
+    window.message_table_model.show_thread((_summary(),))
+    selection_model = window.message_list_view.selectionModel()
+    assert selection_model is not None
+    selection_model.select(
+        window.message_table_model.index(0, 0),
+        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+    )
+    window._update_message_actions()
+    calls: list[dict[str, object]] = []
+    cast(Any, window.sync_worker).dry_run_remote_delete = (
+        lambda message_ids, *_args, **kwargs: calls.append(
+            {"message_ids": message_ids, **kwargs}
+        )
+    )
+
+    window._start_remote_delete()
+
+    assert calls == [
+        {
+            "message_ids": (1,),
+            "folder_id": None,
+            "delete_batch_limit": 1,
+        }
+    ]
+    window.stop_workers()
+
+
+def test_delete_by_list_guides_when_trash_folder_is_not_known(
+    qtbot: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = _Context(profile={"encryption": "unknown", "capability_level": "ok"})
+    window = MainWindow(cast(Any, context))
+    qtbot.addWidget(window)
+    _select_mail_folder_with_messages(window)
+    warnings: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "mail_dock.presentation.views.main_window.QMessageBox.warning",
+        lambda _parent, title, message: warnings.append((title, message)),
+    )
+    list_calls: list[dict[str, object]] = []
+    cast(Any, window.query_worker).list_all_messages = lambda **kwargs: list_calls.append(kwargs)
+
+    assert window.delete_remote_by_list_action.isEnabled()
+    window._start_remote_delete_by_list()
+
+    assert len(warnings) == 1
+    assert strings.SETTINGS_LABEL_REMOTE_TRASH_FOLDER in warnings[0][1]
+    assert list_calls == []
+    window.stop_workers()
+
+
+def test_expunge_delete_does_not_require_trash_folder(qtbot: Any) -> None:
+    context = _Context(profile={"encryption": "unknown", "capability_level": "ok"})
+    context.settings = replace(context.settings, remote_delete_mode="expunge")
+    window = MainWindow(cast(Any, context))
+    qtbot.addWidget(window)
+    window.message_table_model.show_thread((_summary(),))
+    selection_model = window.message_list_view.selectionModel()
+    assert selection_model is not None
+    selection_model.select(
+        window.message_table_model.index(0, 0),
+        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+    )
+    window._update_message_actions()
+    assert window.delete_remote_action.isEnabled()
+    assert window._confirm_remote_delete_prerequisites()
     window.stop_workers()
 
 

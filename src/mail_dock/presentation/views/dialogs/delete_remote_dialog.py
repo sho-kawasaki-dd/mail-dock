@@ -261,9 +261,30 @@ class DeleteDryRunDialog(QDialog):
             self._table = table
         layout.addWidget(self._table, 1)
 
+        delete_batch_limit = (
+            result.scope.delete_batch_limit
+            if result.scope is not None
+            else result.delete_batch_limit
+        )
+        exceeds_limit = (
+            delete_batch_limit is not None and result.candidate_count > delete_batch_limit
+        )
+        if exceeds_limit:
+            warning = QLabel(
+                strings.DIALOG_REMOTE_DELETE_DRY_RUN_LIMIT_WARNING.format(
+                    count=result.candidate_count,
+                    limit=delete_batch_limit,
+                ),
+                self,
+            )
+            warning.setWordWrap(True)
+            warning.setStyleSheet("color: #b42318;")
+            layout.addWidget(warning)
+
         controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=self)
         continue_button = QPushButton(strings.DIALOG_REMOTE_DELETE_DRY_RUN_CONTINUE, self)
-        continue_button.setEnabled(bool(result.candidates))
+        self._continue_button = continue_button
+        continue_button.setEnabled(bool(result.candidates) and not exceeds_limit)
         continue_button.clicked.connect(self.accept)
         controls.addButton(continue_button, QDialogButtonBox.ButtonRole.AcceptRole)
         save_button = QPushButton(strings.DIALOG_REMOTE_DELETE_DRY_RUN_SAVE_CSV, self)

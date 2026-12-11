@@ -28,6 +28,7 @@ from mail_dock.domain.errors import (
     OperationCancelledError,
     OversizeError,
     PermanentError,
+    RemoteDeleteBatchLimitError,
     SchemaVersionTooNewError,
     SearchQueryError,
     SourceChangedError,
@@ -106,6 +107,9 @@ ERROR_PRESENTATIONS: Final = MappingProxyType(
         PermanentError: _presentation(strings.ERROR_CONNECTION, show_log_folder=True),
         UidValidityChanged: _presentation(strings.ERROR_SYNC_RESTART_REQUIRED),
         OversizeError: _presentation(strings.ERROR_OVERSIZE),
+        RemoteDeleteBatchLimitError: _presentation(
+            strings.ERROR_REMOTE_DELETE_BATCH_LIMIT.format(count=0, limit=0)
+        ),
         ManifestCorruptError: _presentation(strings.ERROR_MANIFEST, show_log_folder=True),
         CredentialStoreError: _presentation(
             strings.ERROR_CREDENTIAL_STORE,
@@ -127,6 +131,13 @@ ERROR_PRESENTATIONS: Final = MappingProxyType(
 def present_error(error: BaseException) -> ErrorPresentation:
     """Return a safe presentation for ``error`` without exposing its detail."""
 
+    if isinstance(error, RemoteDeleteBatchLimitError):
+        return _presentation(
+            strings.ERROR_REMOTE_DELETE_BATCH_LIMIT.format(
+                count=error.candidate_count,
+                limit=error.delete_batch_limit,
+            )
+        )
     if isinstance(error, MailDockError):
         error_type: type[MailDockError] = type(error)
         presentation = ERROR_PRESENTATIONS.get(error_type)

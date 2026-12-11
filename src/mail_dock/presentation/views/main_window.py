@@ -87,7 +87,12 @@ from mail_dock.presentation.views.dialogs.integrity_dialog import IntegrityDialo
 from mail_dock.presentation.views.dialogs.settings_dialog import SettingsDialog
 from mail_dock.presentation.views.message_list import MessageListSearchBar, MessageListView
 from mail_dock.usecases.account_guards import is_pst_account
-from mail_dock.usecases.delete_remote import DeleteDryRunResult, DeleteResult, select_delete_scope
+from mail_dock.usecases.delete_remote import (
+    DEFAULT_DELETE_BATCH_LIMIT,
+    DeleteDryRunResult,
+    DeleteResult,
+    select_delete_scope,
+)
 from mail_dock.usecases.export_attachments import ExportAttachmentsProgress, ExportAttachmentsResult
 from mail_dock.usecases.export_mbox import ExportMboxProgress
 from mail_dock.usecases.reindex import ReindexResult
@@ -950,12 +955,14 @@ class MainWindow(QMainWindow):
         ):
             enabled = False
             reason = strings.REMOTE_DELETE_DISABLED_GMAIL_LABEL
-        elif self._remote_delete_mode() == "trash" and not self._remote_trash_folder_is_known():
-            enabled = False
-            reason = strings.REMOTE_DELETE_DISABLED_NO_TRASH
         else:
             enabled = True
-            reason = ""
+            reason = (
+                strings.REMOTE_DELETE_DISABLED_NO_TRASH
+                if self._remote_delete_mode() == "trash"
+                and not self._remote_trash_folder_is_known()
+                else ""
+            )
         self.delete_remote_action.setEnabled(enabled)
         self.delete_remote_action.setToolTip(reason)
         self._update_delete_by_list_action(list_busy)
@@ -986,14 +993,43 @@ class MainWindow(QMainWindow):
         ):
             enabled = False
             reason = strings.REMOTE_DELETE_DISABLED_GMAIL_LABEL
-        elif self._remote_delete_mode() == "trash" and not self._remote_trash_folder_is_known():
-            enabled = False
-            reason = strings.REMOTE_DELETE_DISABLED_NO_TRASH
         else:
             enabled = True
-            reason = ""
+            reason = (
+                strings.REMOTE_DELETE_DISABLED_NO_TRASH
+                if self._remote_delete_mode() == "trash"
+                and not self._remote_trash_folder_is_known()
+                else ""
+            )
         self.delete_remote_by_list_action.setEnabled(enabled)
         self.delete_remote_by_list_action.setToolTip(reason)
+
+    def _remote_delete_batch_limit(self) -> int:
+        settings = getattr(self.context, "settings", None)
+        return getattr(settings, "delete_batch_limit", DEFAULT_DELETE_BATCH_LIMIT)
+
+    def _confirm_remote_delete_prerequisites(self) -> bool:
+        if self._remote_delete_mode() == "trash" and not self._remote_trash_folder_is_known():
+            QMessageBox.warning(
+                self,
+                strings.REMOTE_DELETE_TRASH_FOLDER_REQUIRED_TITLE,
+                strings.REMOTE_DELETE_TRASH_FOLDER_REQUIRED_MESSAGE,
+            )
+            return False
+        return True
+
+    def _confirm_remote_delete_limit(self, selected_count: int, limit: int) -> bool:
+        if selected_count <= limit:
+            return True
+        QMessageBox.warning(
+            self,
+            strings.REMOTE_DELETE_LIMIT_EXCEEDED_TITLE,
+            strings.REMOTE_DELETE_LIMIT_EXCEEDED_MESSAGE.format(
+                selected=selected_count,
+                limit=limit,
+            ),
+        )
+        return False
 
     def _show_message_list_context_menu(self, position: object) -> None:
         if not isinstance(position, QPoint):
@@ -1024,6 +1060,11 @@ class MainWindow(QMainWindow):
             or self._export_list_handle is not None
         ):
             return
+        if not self._confirm_remote_delete_prerequisites():
+            return
+        batch_limit = self._remote_delete_batch_limit()
+        if not self._confirm_remote_delete_limit(len(message_ids), batch_limit):
+            return
         selected_node = self._selected_tree_node()
         folder_id = (
             selected_node.folder_id
@@ -1034,6 +1075,7 @@ class MainWindow(QMainWindow):
             message_ids,
             self._storage_write_gate,
             folder_id=folder_id,
+            delete_batch_limit=batch_limit,
         )
         self._status_label.setText(strings.STATUS_REMOTE_DELETE_DRY_RUN)
         self._update_remote_delete_action()
@@ -1045,6 +1087,8 @@ class MainWindow(QMainWindow):
             or self._delete_list_request is not None
             or self._export_list_handle is not None
         ):
+            return
+        if not self._confirm_remote_delete_prerequisites():
             return
         node = self._selected_tree_node()
         if (
@@ -1062,8 +1106,7 @@ class MainWindow(QMainWindow):
         )
         query = self.message_list_viewmodel.query
         mode = self.message_list_viewmodel.mode
-        settings = getattr(self.context, "settings", None)
-        batch_limit = getattr(settings, "delete_batch_limit", 1000)
+        batch_limit = self._remote_delete_batch_limit()
         dialog = DeleteByListOptionsDialog(
             folder_name=node.display_name,
             query=query,
@@ -1144,6 +1187,7 @@ class MainWindow(QMainWindow):
             folder_id=folder_id,
             exclude_flagged=exclude_flagged,
             scope=scope,
+            delete_batch_limit=request.delete_batch_limit,
         )
         self._status_label.setText(strings.STATUS_REMOTE_DELETE_DRY_RUN)
         self._cancel_button.setEnabled(True)
@@ -1622,6 +1666,11 @@ class MainWindow(QMainWindow):
             if result.exclusions:
                 DeleteDryRunDialog(result, self).exec()
             return
+        batch_limit = (
+            result.scope.delete_batch_limit
+            if result.scope is not None
+            else result.delete_batch_limit
+        )
         self._status_label.setText(
             strings.STATUS_REMOTE_DELETE_READY.format(
                 count=result.candidate_count,
@@ -1630,13 +1679,24 @@ class MainWindow(QMainWindow):
         )
         if DeleteDryRunDialog(result, self).exec() != QDialog.DialogCode.Accepted:
             return
+        if batch_limit is not None and result.candidate_count > batch_limit:
+            self._status_label.setText(
+                strings.REMOTE_DELETE_LIMIT_EXCEEDED_MESSAGE.format(
+                    selected=result.candidate_count,
+                    limit=batch_limit,
+                )
+            )
+            return
         if DeleteConfirmationDialog(result, self).exec() != QDialog.DialogCode.Accepted:
             return
-        settings = getattr(self.context, "settings", None)
         batch_limit = (
             result.scope.delete_batch_limit
             if result.scope is not None
-            else getattr(settings, "delete_batch_limit", 1000)
+            else (
+                result.delete_batch_limit
+                if result.delete_batch_limit is not None
+                else self._remote_delete_batch_limit()
+            )
         )
         self._file_token = self.sync_worker.execute_remote_delete(
             result,
@@ -2011,6 +2071,7 @@ class MainWindow(QMainWindow):
         self.set_storage_capability(getattr(self.context, "capability_level", None))
         self._set_credential_storage_status(settings.credential_storage)
         self.sync_worker.load_folder_tree()
+        self._update_message_actions()
 
     def _open_log_folder(self) -> None:
         path = config.config_dir() / "logs"

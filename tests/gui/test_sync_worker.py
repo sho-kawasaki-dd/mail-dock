@@ -185,7 +185,7 @@ def test_remote_delete_worker_preserves_scope_settings_and_limit(
         exclude_flagged=True,
         scope=scope,
     )
-    manual_plan = DeleteDryRunResult(candidates=(candidate,))
+    manual_plan = DeleteDryRunResult(candidates=(candidate,), delete_batch_limit=7)
     dry_run_calls: list[dict[str, object]] = []
     execute_calls: list[dict[str, object]] = []
 
@@ -228,7 +228,42 @@ def test_remote_delete_worker_preserves_scope_settings_and_limit(
     assert dry_run_calls[0]["folder_id"] == 7
     assert dry_run_calls[0]["exclude_flagged"] is True
     assert dry_run_calls[0]["scope"] is scope
+    assert dry_run_calls[0]["delete_batch_limit"] is None
     assert execute_calls[0]["delete_batch_limit"] == 3
     assert execute_calls[0]["exclude_flagged"] is True
-    assert execute_calls[1]["delete_batch_limit"] == 11
+    assert execute_calls[1]["delete_batch_limit"] == 7
     assert execute_calls[1]["exclude_flagged"] is False
+
+
+def test_remote_delete_worker_rejects_total_plan_before_account_calls(
+    qtbot: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    candidates = (
+        cast(Any, SimpleNamespace(account_id="account-1")),
+        cast(Any, SimpleNamespace(account_id="account-2")),
+    )
+    plan = DeleteDryRunResult(candidates=candidates, delete_batch_limit=1)
+    execute_calls: list[object] = []
+    monkeypatch.setattr(
+        sync_worker_module,
+        "execute",
+        lambda *_args, **_kwargs: execute_calls.append(True),
+    )
+    worker = _worker(sync_usecase=lambda *_args, **_kwargs: SyncResult(0, 0, 0, 0, False))
+    notifications: list[Any] = []
+    worker.error_reported.connect(notifications.append)
+    worker.start()
+
+    try:
+        worker.execute_remote_delete(plan, object(), delete_batch_limit=10)
+        qtbot.waitUntil(lambda: bool(notifications), timeout=2_000)
+    finally:
+        worker.stop()
+
+    assert execute_calls == []
+    assert len(notifications) == 1
+    error = notifications[0].error
+    assert error.candidate_count == 2
+    assert error.delete_batch_limit == 1
+    assert notifications[0].message != "予期しないエラーが発生しました。ログを確認してください。"

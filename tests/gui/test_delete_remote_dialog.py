@@ -77,6 +77,18 @@ def test_dry_run_dialog_shows_candidates_exclusions_and_total(qtbot: Any) -> Non
     assert any("128" in label.text() for label in dialog.findChildren(QLabel))
 
 
+def test_dry_run_dialog_disables_continue_when_limit_is_exceeded(qtbot: Any) -> None:
+    result = replace(_result(), candidates=(_candidate(), _candidate()), delete_batch_limit=1)
+    dialog = DeleteDryRunDialog(result)
+    qtbot.addWidget(dialog)
+
+    assert not dialog._continue_button.isEnabled()
+    assert any(
+        "削除対象 2 件" in label.text() and "上限 1 件" in label.text()
+        for label in dialog.findChildren(QLabel)
+    )
+
+
 def test_dry_run_csv_contains_audit_fields_only(
     qtbot: Any,
     monkeypatch: pytest.MonkeyPatch,

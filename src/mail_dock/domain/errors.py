@@ -127,6 +127,22 @@ class ManifestCorruptError(StorageError):
     """Raised when a non-tail manifest record cannot be recovered safely."""
 
 
+class RemoteDeleteBatchLimitError(MailDockError):
+    """Raised when a reviewed remote-delete plan exceeds its operation limit."""
+
+    def __init__(
+        self,
+        candidate_count: int,
+        delete_batch_limit: int = 0,
+    ) -> None:
+        self.candidate_count = candidate_count if isinstance(candidate_count, int) else 0
+        self.delete_batch_limit = delete_batch_limit if isinstance(delete_batch_limit, int) else 0
+        super().__init__(
+            f"remote delete plan has {self.candidate_count} candidates; "
+            f"limit is {self.delete_batch_limit}"
+        )
+
+
 class CredentialStoreError(MailDockError):
     """Raised when the operating-system credential store is unavailable."""
 
