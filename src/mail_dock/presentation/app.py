@@ -5,10 +5,13 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from time import perf_counter
 from types import TracebackType
 from typing import Any, cast
 
@@ -57,7 +60,7 @@ from mail_dock.presentation.native.device_watcher import DeviceWatcher
 from mail_dock.presentation.storage_monitor import StorageMonitor
 from mail_dock.presentation.views.dialogs.confirmation_dialog import ConfirmationDialog
 from mail_dock.presentation.views.dialogs.error_dialog import show_error
-from mail_dock.presentation.views.dialogs.progress_dialog import run_with_progress
+from mail_dock.presentation.views.dialogs.progress_dialog import ProgressDialog, run_with_progress
 from mail_dock.presentation.views.setup_wizard import SetupWizard
 from mail_dock.presentation.web.schemes import register_schemes
 from mail_dock.usecases.snapshots import (
@@ -73,6 +76,25 @@ from mail_dock.usecases.trash import (
 )
 
 LOGGER = logging.getLogger(__name__)
+
+
+@contextmanager
+def _startup_phase(name: str) -> Iterator[None]:
+    started_at = perf_counter()
+    LOGGER.info("Startup phase started: %s", name)
+    status = "completed"
+    try:
+        yield
+    except BaseException:
+        status = "failed"
+        raise
+    finally:
+        LOGGER.info(
+            "Startup phase %s: %s in %.3f seconds",
+            status,
+            name,
+            perf_counter() - started_at,
+        )
 
 
 def _verify_reconnected_storage(session: StorageSession) -> None:
@@ -103,14 +125,18 @@ class _StartupVerificationWorker(QObject):
     @Slot()
     def run(self) -> None:
         try:
-            connection = self._session.connection_manager.get_connection()
-            _verify_database(connection)
-            self._session.connection_manager.close_current_thread()
+            with _startup_phase("database-verification"):
+                connection = self._session.connection_manager.get_connection()
+                try:
+                    _verify_database(connection)
+                finally:
+                    self._session.connection_manager.close_current_thread()
             if self._mode == "full":
-                _verify_fts_database(
-                    self._session.root / "metadata.db",
-                    journal_mode=self._session.journal_mode or "DELETE",
-                )
+                with _startup_phase("full-text-index-verification"):
+                    _verify_fts_database(
+                        self._session.root / "metadata.db",
+                        journal_mode=self._session.journal_mode or "DELETE",
+                    )
         except BaseException as error:
             self.failed.emit(error)
         else:
@@ -127,6 +153,7 @@ class _StartupVerificationCompletion(QObject):
         context: AppContext,
         result: dict[str, Any],
         window_factory: Callable[[AppContext], Any] | None = None,
+        startup_progress: ProgressDialog | None = None,
     ) -> None:
         super().__init__(app)
         self._app = app
@@ -134,30 +161,42 @@ class _StartupVerificationCompletion(QObject):
         self._context = context
         self._result = result
         self._window_factory = window_factory
+        self._startup_progress = startup_progress
+
+    def _finish_progress(self) -> None:
+        if self._startup_progress is not None:
+            self._startup_progress.finish()
 
     @Slot()
     def verified(self) -> None:
         try:
-            if self._window_factory is not None:
-                window = self._window_factory(self._context)
-            else:
-                window = self._context.build_main_window()
+            with _startup_phase("main-window-creation"):
+                if self._window_factory is not None:
+                    window = self._window_factory(self._context)
+                else:
+                    window = self._context.build_main_window()
         except BaseException as error:
             # An uncaught slot exception would leave app.exec() running with no window.
             LOGGER.exception("Main window creation failed")
             self._result["error"] = error
+            self._finish_progress()
             _show_error(error)
             self._app.quit()
             return
         self._result["window"] = window
+        if self._startup_progress is not None:
+            self._startup_progress.hide()
         try:
-            _run_startup_purge(self._context, window)
+            with _startup_phase("startup-purge"):
+                _run_startup_purge(self._context, window)
         except BaseException as error:
             self._result["error"] = error
+            self._finish_progress()
             _show_error(error)
             self._app.quit()
             return
         window.show()
+        self._finish_progress()
         if self._session.settings.sync_on_startup:
             start_sync = getattr(window, "start_startup_sync", None)
             if callable(start_sync):
@@ -165,6 +204,7 @@ class _StartupVerificationCompletion(QObject):
 
     @Slot(object)
     def failed(self, error: object) -> None:
+        self._finish_progress()
         if isinstance(error, BaseException):
             self._result["error"] = error
             _show_error(error)
@@ -426,6 +466,9 @@ def _start_verification(
     thread = QThread()
     worker = _StartupVerificationWorker(session, session.settings.startup_verification)
     worker.moveToThread(thread)
+    startup_progress = ProgressDialog(strings.STATUS_STARTUP_VERIFICATION)
+    startup_progress.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+    startup_progress.show()
     result: dict[str, Any] = {"error": None, "window": None, "worker": worker}
     completion = _StartupVerificationCompletion(
         app,
@@ -433,6 +476,7 @@ def _start_verification(
         context,
         result,
         window_factory,
+        startup_progress,
     )
     result["completion"] = completion
 
@@ -458,40 +502,60 @@ def _start_session(
 
     session = StorageSession(settings, root)
     try:
-        session.__enter__()
+        with _startup_phase("storage-session-open"):
+            session.__enter__()
         context = AppContext(session, session.settings)
-        backfill_snapshots(
-            context.create_message_repository(),
-            context.create_manifest_writer,
-            context.create_manifest_reader,
-        )
-        reconcile_account_snapshots(
-            context.create_message_repository(),
-            context.create_manifest_writer,
-            context.create_manifest_reader,
-        )
-        finalize_message_folders(
-            session.connection_manager.get_connection(),
-            context.create_manifest_writer,
-            context.create_manifest_reader,
-        )
-        if getattr(session, "was_unclean_shutdown", False):
-            repair_manifest_tails(
+        with _startup_phase("manifest-snapshot-backfill"):
+            backfill_snapshots(
                 context.create_message_repository(),
-                context.create_manifest_reader,
-            )
-            session.recovery_results = recover_after_unclean_shutdown(
-                context.create_message_repository(),
-                cast(BaseIntegrityStorage, context.create_eml_storage()),
-                context.create_purge_storage(),
-                context.create_manifest_reader,
                 context.create_manifest_writer,
-                storage_state=StorageStateMachine(),
+                context.create_manifest_reader,
             )
+        with _startup_phase("manifest-snapshot-reconciliation"):
+            reconcile_account_snapshots(
+                context.create_message_repository(),
+                context.create_manifest_writer,
+                context.create_manifest_reader,
+            )
+        with _startup_phase("message-folder-finalization"):
+            finalize_message_folders(
+                session.connection_manager.get_connection(),
+                context.create_manifest_writer,
+                context.create_manifest_reader,
+            )
+        if getattr(session, "was_unclean_shutdown", False):
+            with _startup_phase("manifest-tail-repair"):
+                repair_manifest_tails(
+                    context.create_message_repository(),
+                    context.create_manifest_reader,
+                )
+            with _startup_phase("unclean-shutdown-recovery"):
+                session.recovery_results = recover_after_unclean_shutdown(
+                    context.create_message_repository(),
+                    cast(BaseIntegrityStorage, context.create_eml_storage()),
+                    context.create_purge_storage(),
+                    context.create_manifest_reader,
+                    context.create_manifest_writer,
+                    storage_state=StorageStateMachine(),
+                )
         return session, context
     except BaseException as error:
         session.__exit__(type(error), error, error.__traceback__)
         raise
+
+
+def _start_session_for_worker(
+    settings: config.AppConfig,
+    root: Path,
+) -> tuple[StorageSession, AppContext]:
+    """Start a session and release the worker-owned SQLite connection."""
+
+    session, context = _start_session(settings, root)
+    connection_manager = getattr(session, "connection_manager", None)
+    close_current_thread = getattr(connection_manager, "close_current_thread", None)
+    if callable(close_current_thread):
+        close_current_thread()
+    return session, context
 
 
 class _GuiRuntime:
@@ -952,7 +1016,14 @@ def run_gui(settings: config.AppConfig, *, requested_root: Path | None = None) -
     runtime: _GuiRuntime | None = None
     try:
         active_settings = settings
-        root = _available_root(active_settings, requested_root)
+        with _startup_phase("storage-root-discovery"):
+            root = cast(
+                Path | None,
+                run_with_progress(
+                    lambda: _available_root(active_settings, requested_root),
+                    strings.STATUS_STARTUP_LOCATING_STORAGE,
+                ),
+            )
         setup_wizard: SetupWizard | None = None
         if root is None:
             pending_probe: dict[str, object] | None = None
@@ -1019,7 +1090,15 @@ def run_gui(settings: config.AppConfig, *, requested_root: Path | None = None) -
             unsupported_acknowledged = False
             while True:
                 try:
-                    session, context = _start_session(active_settings, root)
+                    with _startup_phase("startup-session-preparation"):
+                        started_session = cast(
+                            tuple[StorageSession, AppContext],
+                            run_with_progress(
+                                partial(_start_session_for_worker, active_settings, root),
+                                strings.STATUS_STARTUP_LOADING_STORAGE,
+                            ),
+                        )
+                    session, context = started_session
                 except StorageUnsupportedError as unsupported_error:
                     if unsupported_acknowledged or not _confirm_storage_unsupported(
                         unsupported_error

@@ -31,6 +31,7 @@ class MemoryManifest(BaseManifestWriter, BaseManifestReader):
     def __init__(self) -> None:
         self.events: list[Mapping[str, JSONValue]] = []
         self.flush_count = 0
+        self.read_count = 0
 
     def append(self, event: Mapping[str, JSONValue]) -> None:
         self.events.append(dict(event))
@@ -50,6 +51,7 @@ class MemoryManifest(BaseManifestWriter, BaseManifestReader):
         )
 
     def read_all_events(self) -> Iterator[Mapping[str, JSONValue]]:
+        self.read_count += 1
         yield from self.events
 
     def read_last_checkpoint(self) -> Mapping[str, JSONValue] | None:
@@ -213,6 +215,30 @@ def test_backfill_records_each_existing_account_and_folder_once() -> None:
     assert first == (1, 1)
     assert second == (0, 0)
     assert len(manifests["account"].events) == 2
+
+
+def test_backfill_reads_each_account_manifest_once_regardless_of_folder_count() -> None:
+    repository = InMemoryMessageRepository()
+    repository.upsert_account({"id": "account", "host": "imap.example.test"})
+    for index in range(20):
+        repository.upsert_folder(
+            {
+                "account_id": "account",
+                "raw_name": f"Folder-{index}",
+                "display_name": f"Folder {index}",
+            }
+        )
+    manifest = MemoryManifest()
+
+    backfill_snapshots(
+        repository,
+        lambda _account_id: manifest,
+        lambda _account_id: manifest,
+    )
+
+    assert manifest.read_count == 1
+    assert manifest.flush_count == 1
+    assert len(manifest.events) == 21
 
 
 def test_reconcile_account_snapshots_records_legacy_state_before_db_update() -> None:

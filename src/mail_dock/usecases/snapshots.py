@@ -104,6 +104,21 @@ def _previous_snapshot(
     return previous
 
 
+def _latest_snapshots(
+    reader: BaseManifestReader,
+) -> tuple[Mapping[str, JSONValue] | None, dict[str, Mapping[str, JSONValue]]]:
+    latest_account: Mapping[str, JSONValue] | None = None
+    latest_folders: dict[str, Mapping[str, JSONValue]] = {}
+    for event in reader.read_all_events():
+        if event.get("event") == "account_snapshot":
+            latest_account = event
+        elif event.get("event") == "folder_snapshot":
+            folder_raw_name = event.get("folder_raw_name")
+            if isinstance(folder_raw_name, str):
+                latest_folders[folder_raw_name] = event
+    return latest_account, latest_folders
+
+
 def record_account_snapshot(
     writer: BaseManifestWriter,
     reader: BaseManifestReader,
@@ -165,20 +180,27 @@ def backfill_snapshots(
         account_id = str(account.get("id", account.get("account_id", "")))
         if not account_id:
             continue
+        latest_account, latest_folders = _latest_snapshots(
+            manifest_reader_factory(account_id)
+        )
+        pending: list[Mapping[str, JSONValue]] = []
+        if latest_account is None:
+            pending.append(_account_event(account))
+            account_count += 1
+        for folder in repo.list_folders(account_id):
+            event = folder_snapshot_event(account_id, folder)
+            folder_raw_name = str(event["folder_raw_name"])
+            if folder_raw_name not in latest_folders:
+                pending.append(event)
+                folder_count += 1
+                latest_folders[folder_raw_name] = event
+        if not pending:
+            continue
         writer = manifest_writer_factory(account_id)
         try:
-            reader = manifest_reader_factory(account_id)
-            if record_account_snapshot(writer, reader, account, only_if_missing=True):
-                account_count += 1
-            for folder in repo.list_folders(account_id):
-                if record_folder_snapshot(
-                    writer,
-                    reader,
-                    account_id,
-                    folder,
-                    only_if_missing=True,
-                ):
-                    folder_count += 1
+            for pending_event in pending:
+                writer.append(pending_event)
+            writer.flush_and_sync()
         finally:
             writer.close()
     return account_count, folder_count
@@ -205,12 +227,16 @@ def reconcile_account_snapshots(
         normalized["provider_type"] = "imap"
         normalized.setdefault("tls_mode", "implicit")
         normalized.setdefault("ca_cert_path", None)
-        writer = manifest_writer_factory(account_id)
-        try:
-            reader = manifest_reader_factory(account_id)
-            record_account_snapshot(writer, reader, normalized)
-        finally:
-            writer.close()
+        reader = manifest_reader_factory(account_id)
+        event = _account_event(normalized)
+        previous, _latest_folders = _latest_snapshots(reader)
+        if previous is None or not _matches_previous(event, previous, _ACCOUNT_FIELDS):
+            writer = manifest_writer_factory(account_id)
+            try:
+                writer.append(event)
+                writer.flush_and_sync()
+            finally:
+                writer.close()
         if provider_type != "imap":
             repo.normalize_account_provider_type(account_id, "imap")
             normalized_count += 1
