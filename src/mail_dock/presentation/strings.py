@@ -274,7 +274,7 @@ TOOLTIP_UNREAD_UNKNOWN = "未読 (同期時点のスナップショット)"
 TOOLTIP_IMAP_FLAGS = "スター付き (確認日時: {seen_at})"
 TOOLTIP_IMAP_FLAGS_UNKNOWN = "スター付き (同期時点のスナップショット)"
 
-SEARCH_PLACEHOLDER = "件名・差出人で検索"
+SEARCH_PLACEHOLDER = "件名・本文・差出人・添付名で検索"
 SEARCH_MODE_AND = "AND"
 SEARCH_MODE_OR = "OR"
 SEARCH_SLOW_PATH_WARNING = "短い語を含むため、時間がかかる場合があります"
