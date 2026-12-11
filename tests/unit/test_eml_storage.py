@@ -273,7 +273,7 @@ def _replace_with_posix_semantics(source: Path, target: Path) -> None:
     try:
         name = str(target).encode("utf-16-le")
         flags = replace_if_exists | posix_semantics
-        buffer = struct.pack("<I4xQI", flags, 0, len(name)) + name
+        buffer = struct.pack("<I4xQI", flags, 0, len(name)) + name + b"\x00\x00"
         if not kernel32.SetFileInformationByHandle(
             handle, file_rename_info_ex, buffer, len(buffer)
         ):
