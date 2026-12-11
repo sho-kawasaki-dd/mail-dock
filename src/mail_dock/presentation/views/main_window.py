@@ -36,7 +36,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QStatusBar,
-    QStyle,
     QSystemTrayIcon,
     QToolBar,
     QTreeView,
@@ -54,6 +53,7 @@ from mail_dock.infrastructure.app_paths import bundle_root
 from mail_dock.presentation import strings
 from mail_dock.presentation.context import AppContext
 from mail_dock.presentation.errors import user_message
+from mail_dock.presentation.icons import application_icon
 from mail_dock.presentation.models.folder_tree_model import (
     FolderTreeModel,
     build_mail_account_roots,
@@ -98,6 +98,8 @@ from mail_dock.usecases.export_mbox import ExportMboxProgress
 from mail_dock.usecases.reindex import ReindexResult
 from mail_dock.usecases.sync_folders import FolderRefreshResult
 from mail_dock.usecases.sync_mail import SyncOptions, SyncProgress, SyncResult
+
+_MESSAGE_HEADER_SETTINGS_KEY = "message_header_v2"
 
 
 class _StorageWriteGate:
@@ -738,7 +740,7 @@ class MainWindow(QMainWindow):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(self)
-        tray.setIcon(QApplication.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
+        tray.setIcon(application_icon())
         tray.setToolTip(f"{strings.APP_NAME}: {strings.TRAY_STATUS_WAITING}")
         tray_menu = QMenu(self)
         open_action = tray_menu.addAction(strings.TRAY_OPEN)
@@ -769,10 +771,9 @@ class MainWindow(QMainWindow):
         self._exit_requested = True
         self.close()
 
-    def _set_tray_status(self, status: str, pixmap: QStyle.StandardPixmap) -> None:
+    def _set_tray_status(self, status: str) -> None:
         if self._tray_icon is None:
             return
-        self._tray_icon.setIcon(QApplication.style().standardIcon(pixmap))
         self._tray_icon.setToolTip(f"{strings.APP_NAME}: {status}")
 
     def _start_scheduled_sync(self) -> None:
@@ -1288,7 +1289,7 @@ class MainWindow(QMainWindow):
             self._tray_sync_action.setEnabled(False)
         self._cancel_button.setEnabled(True)
         self._status_label.setText(strings.STATUS_SYNCING)
-        self._set_tray_status(strings.TRAY_STATUS_SYNCING, QStyle.StandardPixmap.SP_ArrowRight)
+        self._set_tray_status(strings.TRAY_STATUS_SYNCING)
 
     def _selected_account_id(self) -> str | None:
         current = self.folder_tree_view.currentIndex()
@@ -1345,10 +1346,7 @@ class MainWindow(QMainWindow):
                 )
             )
             self._progress_bar.setValue(0)
-            self._set_tray_status(
-                strings.TRAY_STATUS_WAITING,
-                QStyle.StandardPixmap.SP_ComputerIcon,
-            )
+            self._set_tray_status(strings.TRAY_STATUS_WAITING)
             self.message_table_model.reload()
 
     def _show_folder_refresh_result(self, _result: object) -> None:
@@ -1434,10 +1432,7 @@ class MainWindow(QMainWindow):
             if self._tray_sync_action is not None:
                 self._tray_sync_action.setEnabled(True)
             self._cancel_button.setEnabled(False)
-            self._set_tray_status(
-                strings.TRAY_STATUS_ERROR,
-                QStyle.StandardPixmap.SP_MessageBoxWarning,
-            )
+            self._set_tray_status(strings.TRAY_STATUS_ERROR)
             self._status_label.setText(notification.message)
             return
         if notification.operation == "refresh_folders":
@@ -1936,10 +1931,7 @@ class MainWindow(QMainWindow):
             tray_sync_action.setEnabled(False)
         set_tray_status = getattr(self, "_set_tray_status", None)
         if callable(set_tray_status):
-            set_tray_status(
-                strings.TRAY_STATUS_DETACHED,
-                QStyle.StandardPixmap.SP_MessageBoxCritical,
-            )
+            set_tray_status(strings.TRAY_STATUS_DETACHED)
         self.refresh_folders_action.setEnabled(False)
         storage_detach_action = getattr(self, "storage_detach_action", None)
         if storage_detach_action is not None:
@@ -1989,10 +1981,7 @@ class MainWindow(QMainWindow):
             tray_sync_action.setEnabled(False)
         set_tray_status = getattr(self, "_set_tray_status", None)
         if callable(set_tray_status):
-            set_tray_status(
-                strings.TRAY_STATUS_DETACHED,
-                QStyle.StandardPixmap.SP_MessageBoxCritical,
-            )
+            set_tray_status(strings.TRAY_STATUS_DETACHED)
         self.refresh_folders_action.setEnabled(False)
         storage_detach_action = getattr(self, "storage_detach_action", None)
         if storage_detach_action is not None:
@@ -2033,10 +2022,7 @@ class MainWindow(QMainWindow):
             if self._tray_sync_action is not None:
                 self._tray_sync_action.setEnabled(self._sync_token is None)
             self.refresh_folders_action.setEnabled(self._folder_refresh_token is None)
-            self._set_tray_status(
-                strings.TRAY_STATUS_WAITING,
-                QStyle.StandardPixmap.SP_ComputerIcon,
-            )
+            self._set_tray_status(strings.TRAY_STATUS_WAITING)
             self.storage_detach_action.setEnabled(self._on_storage_detach is not None)
 
     def _show_settings(self) -> None:
@@ -2111,7 +2097,7 @@ class MainWindow(QMainWindow):
         splitter_state = self._ui_settings.value("splitter")
         if splitter_state is not None:
             self.splitter.restoreState(splitter_state)
-        header_state = self._ui_settings.value("message_header")
+        header_state = self._ui_settings.value(_MESSAGE_HEADER_SETTINGS_KEY)
         if header_state is not None:
             self.message_list_view.horizontalHeader().restoreState(header_state)
 
@@ -2119,7 +2105,7 @@ class MainWindow(QMainWindow):
         self._ui_settings.setValue("geometry", self.saveGeometry())
         self._ui_settings.setValue("splitter", self.splitter.saveState())
         self._ui_settings.setValue(
-            "message_header",
+            _MESSAGE_HEADER_SETTINGS_KEY,
             self.message_list_view.horizontalHeader().saveState(),
         )
 

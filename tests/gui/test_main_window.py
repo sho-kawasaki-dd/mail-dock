@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel
-from PySide6.QtWidgets import QDialog, QSplitter, QToolBar
+from PySide6.QtWidgets import QApplication, QDialog, QSplitter, QStyle, QToolBar
 
 from mail_dock import config
 from mail_dock.domain.fetcher import CancelToken
@@ -1051,6 +1051,11 @@ def test_tray_menu_and_close_behavior(qtbot: Any, monkeypatch: pytest.MonkeyPatc
     from PySide6.QtWidgets import QSystemTrayIcon
 
     monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    expected_icon = QApplication.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
+    monkeypatch.setattr(
+        "mail_dock.presentation.views.main_window.application_icon",
+        lambda: expected_icon,
+    )
     context = _Context()
     context.settings = config.AppConfig(sync_interval_minutes=0)
     window = MainWindow(cast(Any, context))
@@ -1058,12 +1063,18 @@ def test_tray_menu_and_close_behavior(qtbot: Any, monkeypatch: pytest.MonkeyPatc
     window.show()
 
     assert window._tray_icon is not None
+    assert window._tray_icon.icon().cacheKey() == expected_icon.cacheKey()
     tray_actions = window._tray_icon.contextMenu().actions()
     assert [action.text() for action in tray_actions if not action.isSeparator()] == [
         strings.TRAY_OPEN,
         strings.TRAY_SYNC,
         strings.TRAY_QUIT,
     ]
+
+    icon_key = window._tray_icon.icon().cacheKey()
+    window._set_tray_status(strings.TRAY_STATUS_SYNCING)
+    assert window._tray_icon.icon().cacheKey() == icon_key
+    assert window._tray_icon.toolTip() == (f"{strings.APP_NAME}: {strings.TRAY_STATUS_SYNCING}")
 
     window.close()
     assert not window._workers_stopped

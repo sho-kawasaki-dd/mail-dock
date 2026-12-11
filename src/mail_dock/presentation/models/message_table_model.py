@@ -97,10 +97,12 @@ _HEADERS = (
     strings.TABLE_HEADER_FOLDER,
     strings.TABLE_HEADER_FROM,
     strings.TABLE_HEADER_SUBJECT,
+    strings.TABLE_HEADER_REMOTE_DELETED,
     strings.TABLE_HEADER_SIZE,
     strings.TABLE_HEADER_TRASH_REMAINING,
 )
 _STATUS_COLUMN = 4
+_REMOTE_STATUS_COLUMN = 5
 _DELETED_BRUSH = QBrush(QColor("#808080"))
 
 
@@ -114,12 +116,16 @@ def _standard_icon(theme_name: str, fallback: QStyle.StandardPixmap) -> QIcon:
 
 
 def _status_icon(summary: MessageSummary) -> QIcon | None:
-    if summary.remote_state == "deleted":
-        return _standard_icon("edit-delete", QStyle.StandardPixmap.SP_TrashIcon)
     if not has_imap_flag(summary.imap_flags, "\\Seen"):
         return _standard_icon("mail-unread", QStyle.StandardPixmap.SP_MessageBoxInformation)
     if has_imap_flag(summary.imap_flags, "\\Flagged"):
         return _standard_icon("starred", QStyle.StandardPixmap.SP_DialogApplyButton)
+    return None
+
+
+def _remote_status_icon(summary: MessageSummary) -> QIcon | None:
+    if summary.remote_state == "deleted":
+        return _standard_icon("edit-delete", QStyle.StandardPixmap.SP_TrashIcon)
     return None
 
 
@@ -259,8 +265,12 @@ class MessageTableModel(QAbstractTableModel):
         summary = self._items[index.row()]
         if role == Qt.ItemDataRole.DisplayRole:
             return self._display_value(summary, index.column())
-        if role == Qt.ItemDataRole.DecorationRole and index.column() == _STATUS_COLUMN:
-            return _status_icon(summary)
+        if role == Qt.ItemDataRole.DecorationRole:
+            if index.column() == _STATUS_COLUMN:
+                return _status_icon(summary)
+            if index.column() == _REMOTE_STATUS_COLUMN:
+                return _remote_status_icon(summary)
+            return None
         if role == Qt.ItemDataRole.ForegroundRole:
             if summary.remote_state == "deleted":
                 return _DELETED_BRUSH
@@ -437,6 +447,7 @@ class MessageTableModel(QAbstractTableModel):
                     else summary.subject
                 )
             ),
+            (strings.STATUS_REMOTE_DELETED if summary.remote_state == "deleted" else ""),
             _format_size(summary.size_bytes),
             _format_remaining_trash_days(summary, self._trash_grace_days),
         )

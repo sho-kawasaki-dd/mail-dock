@@ -187,13 +187,23 @@ def test_columns_render_summary_values(qtbot: object) -> None:
     expected_date_value = _summary().date_sent
     assert expected_date_value is not None
     expected_date = expected_date_value.astimezone().strftime("%Y-%m-%d %H:%M")
-    assert headers == ["日付", "アカウント", "フォルダ", "差出人", "件名", "サイズ", "残り日数"]
+    assert headers == [
+        "日付",
+        "アカウント",
+        "フォルダ",
+        "差出人",
+        "件名",
+        "サーバー削除",
+        "サイズ",
+        "残り日数",
+    ]
     assert values == [
         expected_date,
         "account-1",
         "受信箱",
         "sender@example.com",
         "件名",
+        "",
         "2.0 KB",
         "",
     ]
@@ -208,7 +218,7 @@ def test_trash_column_renders_grace_period(qtbot: object) -> None:
     )
     model = _model_with_summary(trashed)
 
-    assert model.data(model.index(0, 6), Qt.ItemDataRole.DisplayRole) == "残り 30 日"
+    assert model.data(model.index(0, 7), Qt.ItemDataRole.DisplayRole) == "残り 30 日"
 
 
 def _model_with_summary(summary: MessageSummary) -> MessageTableModel:
@@ -234,7 +244,20 @@ def test_status_roles_render_from_summary(qtbot: object) -> None:
     assert isinstance(foreground, QBrush)
     assert foreground.color().name() == "#808080"
     assert deleted.data(index, Qt.ItemDataRole.DisplayRole) == strings.STATUS_LOCAL_PURGED
-    assert deleted.data(index, Qt.ItemDataRole.DecorationRole) is not None
+    remote_status_index = deleted.index(0, 5)
+    assert deleted.data(remote_status_index, Qt.ItemDataRole.DisplayRole) == (
+        strings.STATUS_REMOTE_DELETED
+    )
+    assert deleted.data(remote_status_index, Qt.ItemDataRole.DecorationRole) is not None
+
+
+@pytest.mark.parametrize("remote_state", ["present", "moved", "unknown", "no_remote"])
+def test_non_deleted_remote_states_leave_server_deleted_column_empty(remote_state: str) -> None:
+    model = _model_with_summary(replace(_summary(), remote_state=remote_state))
+    remote_status_index = model.index(0, 5)
+
+    assert model.data(remote_status_index, Qt.ItemDataRole.DisplayRole) == ""
+    assert model.data(remote_status_index, Qt.ItemDataRole.DecorationRole) is None
 
 
 def test_status_tooltip_includes_local_snapshot_time(qtbot: object) -> None:
