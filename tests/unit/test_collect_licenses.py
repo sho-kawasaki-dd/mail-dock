@@ -41,6 +41,10 @@ def test_dependency_markers_exclude_extras_and_evaluate_environment_versions() -
     assert not _requirement_applies('old-runtime; python_version < "3.9"', environment)
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Linux PySide6 wheel lacks license files; release targets Windows",
+)
 def test_collect_python_licenses_copies_every_runtime_package(tmp_path: Path) -> None:
     records = _copy_python_licenses(tmp_path)
 
@@ -146,6 +150,10 @@ def test_check_inventory_fails_for_an_unlisted_dependency(tmp_path: Path) -> Non
         _check_inventory(manifest, inventory)
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Linux PySide6 wheel lacks license files; release targets Windows",
+)
 def test_inventory_cli_returns_success_for_the_runtime_inventory(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
