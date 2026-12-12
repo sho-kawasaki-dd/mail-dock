@@ -692,9 +692,7 @@ class MainWindow(QMainWindow):
 
     def _connect_presentation(self) -> None:
         self.message_list_viewmodel.filters_changed.connect(self.message_table_model.set_filters)
-        self.message_list_viewmodel.search_requested.connect(
-            self.message_table_model.apply_search
-        )
+        self.message_list_viewmodel.search_requested.connect(self.message_table_model.apply_search)
         self.message_list_viewmodel.request_busy_changed.connect(self._set_query_busy)
         self.message_list_viewmodel.request_cancelled.connect(self._show_query_cancelled)
         self.message_list_viewmodel.message_selected.connect(self._show_selected_message)

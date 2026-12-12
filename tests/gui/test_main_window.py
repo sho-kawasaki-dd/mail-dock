@@ -273,9 +273,7 @@ def test_message_list_recovers_from_empty_search_and_replaces_same_query(
     window.search_bar.search_input.setText("nohit")
     assert window.message_table_model.rowCount() == 2
     window.search_bar.search_button.click()
-    qtbot.waitUntil(
-        lambda: window._status_label.text() == strings.SEARCH_NO_RESULTS
-    )
+    qtbot.waitUntil(lambda: window._status_label.text() == strings.SEARCH_NO_RESULTS)
     assert window.message_table_model.rowCount() == 0
 
     window.search_bar.search_input.setText("invoice")
