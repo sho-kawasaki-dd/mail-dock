@@ -232,6 +232,66 @@ def test_main_window_builds_three_panes_and_prevents_sync_reentry(qtbot: Any) ->
     window.stop_workers()
 
 
+def test_message_list_recovers_from_empty_search_and_replaces_same_query(
+    qtbot: Any,
+) -> None:
+    class _TransitionSearchRepository(_SearchRepository):
+        def list_messages(
+            self,
+            filters: MessageFilter,
+            *,
+            cursor: object = None,
+            limit: int = 200,
+            cancel: object = None,
+        ) -> SearchPage:
+            del filters, cursor, limit, cancel
+            return SearchPage((_summary(1), _summary(2)), None, True)
+
+        def search_messages(
+            self,
+            *args: object,
+            **kwargs: object,
+        ) -> SearchPage:
+            del kwargs
+            plan = args[0]
+            match_terms = getattr(plan, "match_terms", ())
+            if match_terms == ('"invoice"',):
+                return SearchPage((_summary(7),), None, True)
+            return SearchPage((), None, True)
+
+    repository = _TransitionSearchRepository()
+
+    class _TransitionContext(_Context):
+        @staticmethod
+        def create_search_repository() -> BaseSearchRepository:
+            return cast(BaseSearchRepository, repository)
+
+    window = MainWindow(cast(Any, _TransitionContext()))
+    qtbot.addWidget(window)
+    qtbot.waitUntil(lambda: window.message_table_model.rowCount() == 2)
+
+    window.search_bar.search_input.setText("nohit")
+    assert window.message_table_model.rowCount() == 2
+    window.search_bar.search_button.click()
+    qtbot.waitUntil(
+        lambda: window._status_label.text() == strings.SEARCH_NO_RESULTS
+    )
+    assert window.message_table_model.rowCount() == 0
+
+    window.search_bar.search_input.setText("invoice")
+    window.search_bar.search_button.click()
+    qtbot.waitUntil(lambda: window.message_table_model.rowCount() == 1)
+    assert window.message_table_model.items[0].id == 7
+    assert window._status_label.text() == strings.STATUS_SEARCH_RESULTS.format(count=1)
+
+    window.search_bar.search_button.click()
+    qtbot.waitUntil(
+        lambda: window._status_label.text() == strings.STATUS_SEARCH_RESULTS.format(count=1)
+    )
+    assert window.message_table_model.rowCount() == 1
+    window.stop_workers()
+
+
 def test_startup_sync_account_list_excludes_pst_archives(qtbot: Any) -> None:
     window = MainWindow(cast(Any, _ContextWithPst()))
     qtbot.addWidget(window)

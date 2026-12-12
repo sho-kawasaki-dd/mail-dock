@@ -98,6 +98,12 @@ class MessageListSearchBar(QWidget):
 
         return self._cancel_button
 
+    @property
+    def search_button(self) -> QToolButton:
+        """Return the explicit search execution button."""
+
+        return self._search_button
+
     def _build_controls(self) -> None:
         self._search_input = QLineEdit(self)
         self._search_input.setPlaceholderText(strings.SEARCH_PLACEHOLDER)
@@ -106,6 +112,10 @@ class MessageListSearchBar(QWidget):
         self._mode_selector.addItem(strings.SEARCH_MODE_AND, "and")
         self._mode_selector.addItem(strings.SEARCH_MODE_OR, "or")
         self._mode_selector.setToolTip(strings.SEARCH_MODE_AND)
+
+        self._search_button = QToolButton(self)
+        self._search_button.setText(strings.MAIN_TOOLBAR_SEARCH)
+        self._search_button.setToolTip(strings.MAIN_TOOLBAR_SEARCH)
 
         self._clear_button = QToolButton(self)
         self._clear_button.setIcon(QIcon.fromTheme("edit-clear"))
@@ -153,6 +163,7 @@ class MessageListSearchBar(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._search_input, 1)
+        layout.addWidget(self._search_button)
         layout.addWidget(self._mode_selector)
         layout.addWidget(self._clear_button)
         layout.addWidget(self._from_enabled)
@@ -167,6 +178,7 @@ class MessageListSearchBar(QWidget):
     def _connect_controls(self) -> None:
         self._search_input.textChanged.connect(self._viewmodel.set_search_query)
         self._search_input.returnPressed.connect(self._execute_search)
+        self._search_button.clicked.connect(self._execute_search)
         self._mode_selector.currentIndexChanged.connect(self._mode_changed)
         self._clear_button.clicked.connect(self._clear_search)
         self._from_enabled.toggled.connect(self._from_date.setEnabled)

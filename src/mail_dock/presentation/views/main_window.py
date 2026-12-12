@@ -47,7 +47,7 @@ from mail_dock import config
 from mail_dock.domain.fetcher import CancelToken
 from mail_dock.domain.messages import AttachmentSavePlan, SavedFile
 from mail_dock.domain.ports import BaseIntegrityStorage
-from mail_dock.domain.search import MessageDetail, MessageFilter, MessageSummary
+from mail_dock.domain.search import MessageDetail, MessageFilter, MessageSummary, SearchPage
 from mail_dock.domain.storage_state import StorageState
 from mail_dock.infrastructure.app_paths import bundle_root
 from mail_dock.presentation import strings
@@ -222,6 +222,7 @@ class MainWindow(QMainWindow):
             self,
             page_size=MessageListViewModel.DEFAULT_PAGE_SIZE,
             trash_grace_days=context.settings.trash_grace_days,
+            requester=self.message_list_viewmodel,
         )
         self.message_list_view = MessageListView(
             self.message_table_model,
@@ -691,8 +692,11 @@ class MainWindow(QMainWindow):
 
     def _connect_presentation(self) -> None:
         self.message_list_viewmodel.filters_changed.connect(self.message_table_model.set_filters)
-        self.message_list_viewmodel.search_changed.connect(self.message_table_model.set_search)
+        self.message_list_viewmodel.search_requested.connect(
+            self.message_table_model.apply_search
+        )
         self.message_list_viewmodel.request_busy_changed.connect(self._set_query_busy)
+        self.message_list_viewmodel.request_cancelled.connect(self._show_query_cancelled)
         self.message_list_viewmodel.message_selected.connect(self._show_selected_message)
         self.message_list_viewmodel.selection_changed.connect(
             lambda _message_id: self._update_message_actions()
@@ -702,6 +706,7 @@ class MainWindow(QMainWindow):
         )
         self.message_table_model.rowsInserted.connect(self._update_message_count)
         self.message_table_model.modelReset.connect(self._update_message_count)
+        self.message_table_model.page_loaded.connect(self._show_message_page)
         self.detail_view.thread_loaded.connect(self.message_table_model.show_thread)
         self.detail_view.attachment_save_requested.connect(self._prepare_attachment_save)
         self.folder_tree_view.selectionModel().currentChanged.connect(
@@ -728,7 +733,7 @@ class MainWindow(QMainWindow):
         self.verify_worker.verify_result.connect(self._refresh_after_integrity_result)
 
         self._cancel_button.clicked.connect(self._cancel_current_operation)
-        self.message_list_viewmodel.request_page()
+        self.message_table_model.reload()
         load_folder_tree = getattr(self.sync_worker, "load_folder_tree", None)
         if callable(load_folder_tree):
             load_folder_tree()
@@ -813,6 +818,25 @@ class MainWindow(QMainWindow):
         elif not busy and self._sync_token is None:
             self._status_label.setText(strings.STATUS_READY)
         self.search_bar.cancel_button.setEnabled(busy)
+
+    def _show_message_page(self, page: object) -> None:
+        self._update_message_count()
+        if (
+            not isinstance(page, SearchPage)
+            or not self.message_list_viewmodel.query
+            or self._sync_token is not None
+        ):
+            return
+        if not self.message_table_model.items and page.exhausted:
+            self._status_label.setText(strings.SEARCH_NO_RESULTS)
+            return
+        self._status_label.setText(
+            strings.STATUS_SEARCH_RESULTS.format(count=self.message_table_model.rowCount())
+        )
+
+    def _show_query_cancelled(self, _cancelled: object) -> None:
+        if self._sync_token is None:
+            self._status_label.setText(strings.STATUS_SEARCH_CANCELLED)
 
     def _show_selected_message(self, message_id: object) -> None:
         if not isinstance(message_id, int):

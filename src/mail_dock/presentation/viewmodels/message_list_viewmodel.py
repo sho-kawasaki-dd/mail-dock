@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Literal, Protocol, cast
 
 from PySide6.QtCore import QObject, Signal
@@ -71,6 +72,8 @@ class MessageListViewModel(QObject):
     search_error_changed = Signal(str)
     slow_path_changed = Signal(bool)
     request_busy_changed = Signal(bool)
+    request_issued = Signal(object)
+    request_invalidated = Signal(int)
 
     DEFAULT_PAGE_SIZE = 200
 
@@ -141,6 +144,16 @@ class MessageListViewModel(QObject):
         """Return whether the active query uses the LIKE slow path."""
 
         return self._has_slow_path
+
+    def connect_request_signals(
+        self,
+        issued: Callable[[object], None],
+        invalidated: Callable[[int], None],
+    ) -> None:
+        """Connect a request consumer without exposing Qt signal types."""
+
+        self.request_issued.connect(issued)
+        self.request_invalidated.connect(invalidated)
 
     def set_filters(self, filters: MessageFilter) -> None:
         """Set filters, invalidate the old page, and request a fresh page."""
@@ -231,6 +244,7 @@ class MessageListViewModel(QObject):
                 limit=limit,
             )
         self._pending_request_id = handle.request_id
+        self.request_issued.emit(handle)
         self.request_busy_changed.emit(True)
         return handle
 
@@ -239,7 +253,11 @@ class MessageListViewModel(QObject):
     def cancel_search(self) -> _RequestHandle | None:
         """Cancel only the list/search request owned by this ViewModel."""
 
-        return self._cancel_list_search()
+        request_id = self._pending_request_id
+        handle = self._cancel_list_search()
+        if request_id is not None:
+            self.request_cancelled.emit(request_id)
+        return handle
 
     def select_message(self, message_id: int | None) -> None:
         """Publish a changed row selection."""
@@ -255,8 +273,10 @@ class MessageListViewModel(QObject):
     def _cancel_list_search(self) -> _RequestHandle | None:
         if self._pending_request_id is None:
             return None
+        request_id = self._pending_request_id
         handle = self._worker.cancel("list/search")
         self._pending_request_id = None
+        self.request_invalidated.emit(request_id)
         self.request_busy_changed.emit(False)
         return handle
 

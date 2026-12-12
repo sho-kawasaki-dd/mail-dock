@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     QObject,
     QPersistentModelIndex,
     Qt,
+    Signal,
 )
 from PySide6.QtGui import QBrush, QColor, QIcon
 from PySide6.QtWidgets import QApplication, QStyle
@@ -39,6 +40,25 @@ class _SignalLike(Protocol):
 
 class _RequestHandleLike(Protocol):
     request_id: int
+
+
+class MessagePageRequester(Protocol):
+    """Request owner shared with the model for list/search paging."""
+
+    def request_page(
+        self,
+        cursor: PageCursor | None = None,
+        *,
+        limit: int,
+    ) -> _RequestHandleLike:
+        """Queue one page and expose its request generation."""
+
+    def connect_request_signals(
+        self,
+        issued: Callable[[object], None],
+        invalidated: Callable[[int], None],
+    ) -> None:
+        """Connect consumers for issued and invalidated request IDs."""
 
 
 class MessageQueryWorker(Protocol):
@@ -133,6 +153,7 @@ class MessageTableModel(QAbstractTableModel):
     """Display ``MessageSummary`` rows while loading pages asynchronously."""
 
     DEFAULT_PAGE_SIZE = 200
+    page_loaded = Signal(object)
 
     def __init__(
         self,
@@ -144,6 +165,7 @@ class MessageTableModel(QAbstractTableModel):
         mode: SearchMode = "and",
         page_size: int = DEFAULT_PAGE_SIZE,
         trash_grace_days: int = 30,
+        requester: MessagePageRequester | None = None,
     ) -> None:
         super().__init__(parent)
         if page_size <= 0:
@@ -165,8 +187,15 @@ class MessageTableModel(QAbstractTableModel):
         self._pending_request_id: int | None = None
         self._thread_mode = False
         self._stopped = False
+        self._requester = requester
+        self._fetching_enabled = requester is None
 
         worker.result.connect(self._on_result)
+        if requester is not None:
+            requester.connect_request_signals(
+                self._on_request_issued,
+                self._on_request_invalidated,
+            )
         request_failed = getattr(worker, "request_failed", None)
         if request_failed is not None:
             request_failed.connect(self._on_request_finished)
@@ -291,6 +320,7 @@ class MessageTableModel(QAbstractTableModel):
             not parent.isValid()
             and not self._stopped
             and not self._thread_mode
+            and self._fetching_enabled
             and not self._exhausted
             and self._pending_request_id is None
         )
@@ -311,6 +341,7 @@ class MessageTableModel(QAbstractTableModel):
 
         if self._stopped:
             return
+        self._fetching_enabled = True
         self._reset_pages()
         self.fetchMore()
 
@@ -323,7 +354,12 @@ class MessageTableModel(QAbstractTableModel):
         if not self.canFetchMore(parent):
             return
 
-        if self._query:
+        if self._requester is not None:
+            handle = self._requester.request_page(
+                cursor=self._next_cursor,
+                limit=self._page_size,
+            )
+        elif self._query:
             handle = self._worker.search_messages(
                 query=self._query,
                 mode=self._mode,
@@ -386,13 +422,22 @@ class MessageTableModel(QAbstractTableModel):
             self._mode = mode
             self._reset_pages()
 
+    def apply_search(self, query: str, mode: SearchMode = "and") -> None:
+        """Apply one explicit search, always discarding the previous pages."""
+
+        if mode not in ("and", "or"):
+            raise ValueError("mode must be 'and' or 'or'")
+        self._query = query
+        self._mode = mode
+        self._reset_pages()
+
     def set_query(self, query: str) -> None:
         """Replace the raw query while preserving the search mode."""
 
         self.set_search(query, self._mode)
 
     def _reset_pages(self) -> None:
-        if self._pending_request_id is not None:
+        if self._requester is None and self._pending_request_id is not None:
             self._worker.cancel("list/search")
         self.beginResetModel()
         self._items.clear()
@@ -425,6 +470,16 @@ class MessageTableModel(QAbstractTableModel):
             self.endInsertRows()
         self._next_cursor = page.next_cursor
         self._exhausted = page.exhausted
+        self.page_loaded.emit(page)
+
+    def _on_request_issued(self, handle: object) -> None:
+        request_id = getattr(handle, "request_id", None)
+        if type(request_id) is int:
+            self._pending_request_id = request_id
+
+    def _on_request_invalidated(self, request_id: int) -> None:
+        if request_id == self._pending_request_id:
+            self._pending_request_id = None
 
     def _on_request_finished(self, result: object) -> None:
         if getattr(result, "channel", None) != "list/search":

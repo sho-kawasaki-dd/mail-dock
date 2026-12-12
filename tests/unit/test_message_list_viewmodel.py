@@ -167,3 +167,21 @@ def test_search_feedback_tracks_slow_path_and_query_error(qtbot: object) -> None
         )()
     )
     assert errors == ["検索条件が無効です。"]
+
+
+def test_explicit_cancel_notifies_ui_and_invalidates_pending_request(qtbot: object) -> None:
+    del qtbot
+    worker = FakeWorker()
+    viewmodel = MessageListViewModel(cast(MessageListQueryWorker, worker))
+    cancelled: list[object] = []
+    busy: list[bool] = []
+    viewmodel.request_cancelled.connect(cancelled.append)
+    viewmodel.request_busy_changed.connect(busy.append)
+
+    request = viewmodel.execute_search("invoice")
+    cancelled_handle = viewmodel.cancel_search()
+
+    assert cancelled_handle is None
+    assert cancelled == [request.request_id]
+    assert busy == [True, False]
+    assert not viewmodel.request_pending
