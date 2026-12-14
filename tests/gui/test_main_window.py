@@ -18,6 +18,7 @@ from mail_dock.domain.search import (
     BaseSearchRepository,
     MessageFilter,
     MessageSummary,
+    PageCursor,
     SearchPage,
 )
 from mail_dock.domain.storage_state import StorageState
@@ -287,6 +288,54 @@ def test_message_list_recovers_from_empty_search_and_replaces_same_query(
         lambda: window._status_label.text() == strings.STATUS_SEARCH_RESULTS.format(count=1)
     )
     assert window.message_table_model.rowCount() == 1
+    window.stop_workers()
+
+
+def test_additional_search_page_preserves_result_status(qtbot: Any) -> None:
+    first_page_items = tuple(_summary(message_id) for message_id in range(200, 0, -1))
+    final_page_items = (_summary(201),)
+
+    class _PagedSearchRepository(_SearchRepository):
+        def search_messages(
+            self,
+            *args: object,
+            **kwargs: object,
+        ) -> SearchPage:
+            del args
+            if kwargs["cursor"] is None:
+                return SearchPage(
+                    first_page_items,
+                    PageCursor("2026-01-01T00:00:00Z", 1),
+                    False,
+                )
+            return SearchPage(final_page_items, None, True)
+
+    repository = _PagedSearchRepository()
+
+    class _PagedContext(_Context):
+        @staticmethod
+        def create_search_repository() -> BaseSearchRepository:
+            return cast(BaseSearchRepository, repository)
+
+    window = MainWindow(cast(Any, _PagedContext()))
+    qtbot.addWidget(window)
+    qtbot.waitUntil(lambda: window.message_table_model.exhausted)
+
+    busy_statuses: list[tuple[bool, str]] = []
+    window.message_list_viewmodel.request_busy_changed.connect(
+        lambda busy: busy_statuses.append((busy, window._status_label.text()))
+    )
+    window.search_bar.search_input.setText("invoice")
+    window.search_bar.search_button.click()
+    qtbot.waitUntil(lambda: window.message_table_model.rowCount() == 200)
+    assert window._status_label.text() == strings.STATUS_SEARCH_RESULTS.format(count=200)
+
+    busy_statuses.clear()
+    window.message_table_model.fetchMore()
+    qtbot.waitUntil(lambda: window.message_table_model.rowCount() == 201)
+    assert busy_statuses
+    assert all(status != strings.STATUS_QUERYING for _busy, status in busy_statuses)
+    assert window._status_label.text() == strings.STATUS_SEARCH_RESULTS.format(count=201)
     window.stop_workers()
 
 

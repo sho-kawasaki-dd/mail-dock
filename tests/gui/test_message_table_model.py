@@ -153,6 +153,25 @@ def test_all_pages_match_the_expected_list_with_tied_and_null_dates(qtbot: objec
     assert worker.calls[1][1]["cursor"] is first_cursor
 
 
+def test_page_state_updates_before_rows_inserted(qtbot: object) -> None:
+    del qtbot
+    worker = _FakeQueryWorker()
+    model = MessageTableModel(cast(MessageQueryWorker, worker), page_size=1)
+    cursor = PageCursor("2026-01-01T00:00:00Z", 1)
+    state_during_insert: list[tuple[PageCursor | None, bool]] = []
+    model.rowsInserted.connect(
+        lambda *_args: state_during_insert.append((model.next_cursor, model.exhausted))
+    )
+
+    model.fetchMore()
+    worker.emit_page(
+        _Request(worker._next_request_id),
+        SearchPage((_summary(1, date_sent=None),), cursor, False),
+    )
+
+    assert state_during_insert == [(cursor, False)]
+
+
 def test_old_request_result_is_discarded_after_filter_change(qtbot: object) -> None:
     del qtbot
     worker = _FakeQueryWorker()

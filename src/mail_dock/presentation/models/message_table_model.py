@@ -462,14 +462,14 @@ class MessageTableModel(QAbstractTableModel):
 
         self._pending_request_id = None
         new_items = tuple(page.items)
+        self._next_cursor = page.next_cursor
+        self._exhausted = page.exhausted
         if new_items:
             first = len(self._items)
             last = first + len(new_items) - 1
             self.beginInsertRows(QModelIndex(), first, last)
             self._items.extend(new_items)
             self.endInsertRows()
-        self._next_cursor = page.next_cursor
-        self._exhausted = page.exhausted
         self.page_loaded.emit(page)
 
     def _on_request_issued(self, handle: object) -> None:

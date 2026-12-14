@@ -811,10 +811,15 @@ class MainWindow(QMainWindow):
 
     def _set_query_busy(self, busy: bool) -> None:
         self._query_busy = busy
-        if busy and self._sync_token is None:
-            self._status_label.setText(strings.STATUS_QUERYING)
-        elif not busy and self._sync_token is None:
-            self._status_label.setText(strings.STATUS_READY)
+        if self._sync_token is None:
+            is_additional_search_page = (
+                bool(self.message_list_viewmodel.query)
+                and self.message_table_model.rowCount() > 0
+            )
+            if not is_additional_search_page:
+                self._status_label.setText(
+                    strings.STATUS_QUERYING if busy else strings.STATUS_READY
+                )
         self.search_bar.cancel_button.setEnabled(busy)
 
     def _show_message_page(self, page: object) -> None:
