@@ -813,8 +813,7 @@ class MainWindow(QMainWindow):
         self._query_busy = busy
         if self._sync_token is None:
             is_additional_search_page = (
-                bool(self.message_list_viewmodel.query)
-                and self.message_table_model.rowCount() > 0
+                bool(self.message_list_viewmodel.query) and self.message_table_model.rowCount() > 0
             )
             if not is_additional_search_page:
                 self._status_label.setText(
